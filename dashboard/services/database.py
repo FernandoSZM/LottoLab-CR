@@ -1,42 +1,27 @@
 
-from pathlib import Path
-import os
-
 import pandas as pd
-import psycopg
 import streamlit as st
-from dotenv import load_dotenv
+from psycopg import IsolationLevel
+
+from src.db_loader import connect_db
 
 
-BASE_DIR = Path(__file__).resolve().parents[2]
-load_dotenv(BASE_DIR / ".env")
-
-
-@st.cache_data(ttl=300)
 def cargar_sorteos():
-    """Obtiene los sorteos históricos desde PostgreSQL."""
+    """Detecta inserciones de otros procesos en cada ejecución de Streamlit."""
+    with connect_db() as conn:
+        conn.read_only = True
+        conn.isolation_level = IsolationLevel.REPEATABLE_READ
+        revision = conn.execute("SELECT COUNT(*), MAX(draw_id) FROM draws").fetchone()
+        return _historial_cacheado(revision, conn)
 
-    conexion = {
-        "host": os.getenv("DB_HOST"),
-        "port": os.getenv("DB_PORT"),
-        "dbname": os.getenv("DB_NAME"),
-        "user": os.getenv("DB_USER"),
-        "password": os.getenv("DB_PASSWORD"),
-    }
 
-    with psycopg.connect(**conexion) as conn:
-        with conn.cursor() as cursor:
-            cursor.execute("""
-                SELECT
-                    draw_id,
-                    draw_date,
-                    draw_time,
-                    winning_number
-                FROM draws
-                ORDER BY draw_date, draw_time, draw_id
-            """)
-
-            registros = cursor.fetchall()
+@st.cache_data(ttl=300, max_entries=4)
+def _historial_cacheado(revision, _conn):
+    registros = _conn.execute("""
+        SELECT draw_id, draw_date, draw_time, winning_number
+        FROM draws
+        ORDER BY draw_date, draw_time, draw_id
+    """).fetchall()
 
     columnas = ["sorteo", "fecha", "hora", "numero"]
 
@@ -48,34 +33,15 @@ def cargar_sorteos():
     return df
 
 
-@st.cache_data(ttl=300)
 def cargar_ultimo_sorteo():
     """Obtiene el último sorteo registrado en PostgreSQL."""
-
-    conexion = {
-        "host": os.getenv("DB_HOST"),
-        "port": os.getenv("DB_PORT"),
-        "dbname": os.getenv("DB_NAME"),
-        "user": os.getenv("DB_USER"),
-        "password": os.getenv("DB_PASSWORD"),
-    }
-
-    with psycopg.connect(**conexion) as conn:
-        with conn.cursor() as cursor:
-            cursor.execute("""
-                SELECT
-                    draw_id,
-                    draw_date,
-                    draw_time,
-                    winning_number
-                FROM draws
-                ORDER BY draw_date DESC,
-                         draw_time DESC,
-                         draw_id DESC
-                LIMIT 1
-            """)
-
-            registro = cursor.fetchone()
+    with connect_db() as conn:
+        registro = conn.execute("""
+            SELECT draw_id, draw_date, draw_time, winning_number
+            FROM draws
+            ORDER BY draw_date DESC, draw_time DESC, draw_id DESC
+            LIMIT 1
+        """).fetchone()
 
     if registro is None:
         return None

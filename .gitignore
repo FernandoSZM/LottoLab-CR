@@ -26,6 +26,7 @@ htmlcov/
 # 6. Datos generados o descargados
 data/raw/
 data/processed/
+/data/audit/jps/
 
 # 7. Archivos del sistema operativo
 .DS_Store

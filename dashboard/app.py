@@ -133,6 +133,11 @@ def render_inicio():
         st.warning("No hay sorteos disponibles para generar una estimación.")
         st.stop()
 
+    revision_historial = (len(historial), int(historial["sorteo"].max()))
+    if st.session_state.get("revision_historial_lottolab") != revision_historial:
+        st.session_state.pop("estimacion_lottolab", None)
+        st.session_state["revision_historial_lottolab"] = revision_historial
+
     historial = historial.sort_values(
         ["fecha", "hora", "sorteo"]
     ).reset_index(drop=True)
