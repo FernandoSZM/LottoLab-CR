@@ -101,8 +101,8 @@ st.markdown(
 @st.cache_data(show_spinner=False, max_entries=16)
 def generar_prediccion_cacheada(
     historial: pd.DataFrame,
-    fecha_objetivo: date,
-    hora_objetivo: str,
+    fecha_objetivo: date | None,
+    hora_objetivo: str | None,
     modelo_nombre: str,
 ):
     return generar_prediccion(
@@ -180,30 +180,33 @@ def render_inicio():
         )
 
     st.subheader("Generar una estimación")
-    st.write(
-        "Elige una fecha, un horario observado en el último día registrado "
-        "y el tamaño del ranking."
-    )
+    with st.expander("Ajustes avanzados · modelo"):
+        modelo_nombre = st.selectbox(
+            "Modelo experimental",
+            options=MODELOS_DISPONIBLES,
+            index=MODELOS_DISPONIBLES.index("Regresión logística"),
+            help="El modelo uniforme asigna la misma probabilidad a los 100 números.",
+        )
 
     with st.form("formulario_predictor"):
-        col_fecha, col_horario, col_ranking = st.columns(3)
-
-        with col_fecha:
-            fecha_objetivo = st.date_input(
-                "Fecha objetivo",
-                value=fecha_objetivo_inicial,
-                min_value=fecha_objetivo_inicial,
-            )
-
-        with col_horario:
-            hora_objetivo = st.selectbox(
-                "Horario registrado",
-                options=horarios_observados,
-                help=(
-                    "Opciones registradas en la última fecha del historial; "
-                    "no son una confirmación de horarios oficiales vigentes."
-                ),
-            )
+        if modelo_nombre == "Markov":
+            fecha_objetivo = hora_objetivo = None
+            st.caption(f"Estimación condicionada al sorteo inmediatamente posterior a #{ultimo['sorteo']}.")
+            col_ranking = st.container()
+        else:
+            col_fecha, col_horario, col_ranking = st.columns(3)
+            with col_fecha:
+                fecha_objetivo = st.date_input(
+                    "Fecha objetivo",
+                    value=fecha_objetivo_inicial,
+                    min_value=fecha_objetivo_inicial,
+                )
+            with col_horario:
+                hora_objetivo = st.selectbox(
+                    "Horario registrado",
+                    options=horarios_observados,
+                    help="Horarios observados en el último día registrado.",
+                )
 
         with col_ranking:
             cantidad = st.selectbox(
@@ -211,19 +214,6 @@ def render_inicio():
                 options=[3, 5, 10],
                 index=1,
                 format_func=lambda valor: f"Top {valor}",
-            )
-
-        with st.expander("Ajustes avanzados · modelo"):
-            modelo_nombre = st.selectbox(
-                "Modelo experimental",
-                options=MODELOS_DISPONIBLES,
-                index=MODELOS_DISPONIBLES.index(
-                    "Regresión logística"
-                ),
-                help=(
-                    "El modelo uniforme es una referencia: asigna "
-                    "la misma probabilidad a los 100 números."
-                ),
             )
 
         generar = st.form_submit_button(
@@ -255,15 +245,24 @@ def render_inicio():
 
     resultado = st.session_state.get("estimacion_lottolab")
 
-    if resultado is not None:
+    if resultado is not None and resultado["modelo"] == modelo_nombre:
         st.divider()
-        st.subheader(
-            f"Estimación para {pd.Timestamp(resultado['fecha_objetivo']):%d/%m/%Y}"
-        )
-        st.caption(
-            f"{resultado['hora_objetivo']} · {resultado['modelo']} · "
-            f"Basado en {resultado['sorteos_entrenamiento']:,} sorteos"
-        )
+        es_markov = resultado["modelo"] == "Markov"
+        if es_markov:
+            st.subheader("Estimación para el siguiente sorteo")
+            muestra = resultado["transiciones_origen"]
+            st.caption(
+                f"Markov · Origen {resultado['numero_origen']} en el sorteo "
+                f"#{resultado['sorteo_origen']} · {muestra} transiciones observadas desde ese número"
+            )
+            if not muestra:
+                st.info("El número de origen carece de transiciones válidas. Se usa la distribución previa.")
+        else:
+            st.subheader(f"Estimación para {pd.Timestamp(resultado['fecha_objetivo']):%d/%m/%Y}")
+            st.caption(
+                f"{resultado['hora_objetivo']} · {resultado['modelo']} · "
+                f"Basado en {resultado['sorteos_entrenamiento']:,} sorteos"
+            )
 
         if resultado["modelo"] == "Uniforme":
             st.info(
@@ -279,13 +278,21 @@ def render_inicio():
                 probabilidad = float(
                     fila["Probabilidad estimada (%)"]
                 )
+                detalle = ""
+                if es_markov:
+                    observado = (
+                        f"{int(fila['Conteo'])}/{muestra} observadas"
+                        if muestra else "Sin frecuencia observada"
+                    )
+                    detalle = f'<span class="ll-number-caption">{observado}</span>'
+                tipo = "Probabilidad suavizada" if es_markov else "Estimación del modelo"
                 tarjetas.append(
                     "<article class='ll-number-card'>"
                     f"<span class='ll-number-position'>#{posicion + 1}</span>"
                     f"<strong class='ll-number-value'>{numero}</strong>"
                     "<span class='ll-number-caption'>"
-                    f"Estimación del modelo: {probabilidad:.2f} %"
-                    "</span></article>"
+                    f"{tipo} · {probabilidad:.2f} %</span>"
+                    f"{detalle}</article>"
                 )
 
             st.markdown(
@@ -295,8 +302,8 @@ def render_inicio():
                 unsafe_allow_html=True,
             )
             st.caption(
-                "El orden y los porcentajes son resultados experimentales; "
-                "no demuestran una ventaja predictiva frente al azar."
+                "Los porcentajes son estimaciones experimentales. "
+                "Una ventaja frente al azar requiere evidencia fuera de muestra."
             )
 
     st.divider()
@@ -320,7 +327,7 @@ def render_inicio():
 
     st.divider()
     st.subheader("Explora LottoLab")
-    col_stats, col_lab, col_quality = st.columns(3)
+    col_stats, col_transiciones, col_lab, col_quality = st.columns(4)
 
     with col_stats:
         st.page_link(
@@ -337,6 +344,9 @@ def render_inicio():
             icon=":material/science:",
             use_container_width=True,
         )
+
+    with col_transiciones:
+        st.page_link(transiciones_page, label="Transiciones", icon=":material/route:", width="stretch")
 
     with col_quality:
         st.page_link(
@@ -369,6 +379,13 @@ laboratorio_page = st.Page(
     url_path="laboratorio",
 )
 
+transiciones_page = st.Page(
+    "pages/4_Transiciones.py",
+    title="Transiciones",
+    icon=":material/route:",
+    url_path="transiciones",
+)
+
 calidad_page = st.Page(
     "pages/2_Calidad_de_Datos.py",
     title="Calidad de datos",
@@ -380,6 +397,7 @@ pagina_actual = st.navigation(
     [
         inicio_page,
         estadisticas_page,
+        transiciones_page,
         laboratorio_page,
         calidad_page,
     ],

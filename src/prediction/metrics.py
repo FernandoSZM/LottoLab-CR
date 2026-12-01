@@ -9,10 +9,8 @@ def evaluar_probabilidades(probabilidades, resultados):
 
     Métricas:
     - Log loss
-    - Aciertos Top 5
-    - Porcentaje de aciertos Top 5
-    - Empates en el límite del Top 5
-    - Top 5 sin empates
+    - Aciertos y porcentajes Top 3, 5 y 10
+    - Empates en cada límite y tasa de aciertos sin esos sorteos
     - Probabilidad máxima
     - Cantidad de sorteos evaluados
     """
@@ -97,58 +95,24 @@ def evaluar_probabilidades(probabilidades, resultados):
 
     log_loss = float(perdidas.mean())
 
-    # 6. Calcular ranking Top 5.
-    ranking = np.argsort(
-        probabilidades,
-        axis=1,
-    )[:, -5:]
-
-    aciertos = np.any(
-        ranking == resultados[:, None],
-        axis=1,
-    )
-
-    # 7. Detectar empates en el límite Top 5.
-    ordenadas = np.sort(
-        probabilidades,
-        axis=1,
-    )
-
-    empates_top5 = np.isclose(
-        ordenadas[:, -5],
-        ordenadas[:, -6],
-        rtol=1e-9,
-        atol=1e-12,
-    )
-
-    cantidad_empates = int(
-        empates_top5.sum()
-    )
-
-    # 8. Evaluar solamente selecciones
-    # con un Top 5 claramente definido.
-    sin_empates = ~empates_top5
-
-    if sin_empates.any():
-        top5_sin_empates = float(
-            aciertos[sin_empates].mean() * 100
-        )
-    else:
-        top5_sin_empates = None
-
-    # 9. Devolver métricas.
-    return {
+    # Un empate exacto se ordena por número ascendente, como en el predictor.
+    ranking = np.argsort(-probabilidades, axis=1, kind="stable")
+    ordenadas = np.take_along_axis(probabilidades, ranking[:, :11], axis=1)
+    metricas = {
         "log_loss": log_loss,
-        "top_5": float(
-            aciertos.mean() * 100
-        ),
-        "aciertos_top_5": int(
-            aciertos.sum()
-        ),
-        "empates_top_5": cantidad_empates,
-        "top_5_sin_empates": top5_sin_empates,
-        "probabilidad_maxima": float(
-            probabilidades.max() * 100
-        ),
+        "probabilidad_maxima": float(probabilidades.max() * 100),
         "sorteos": len(resultados),
     }
+    for cantidad in (3, 5, 10):
+        aciertos = (ranking[:, :cantidad] == resultados[:, None]).any(axis=1)
+        empates = np.isclose(
+            ordenadas[:, cantidad - 1], ordenadas[:, cantidad], rtol=1e-9, atol=1e-12,
+        )
+        sin_empates = ~empates
+        metricas[f"top_{cantidad}"] = float(aciertos.mean() * 100)
+        metricas[f"aciertos_top_{cantidad}"] = int(aciertos.sum())
+        metricas[f"empates_top_{cantidad}"] = int(empates.sum())
+        metricas[f"top_{cantidad}_sin_empates"] = (
+            float(aciertos[sin_empates].mean() * 100) if sin_empates.any() else None
+        )
+    return metricas

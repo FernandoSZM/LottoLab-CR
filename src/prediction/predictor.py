@@ -7,6 +7,7 @@ from src.prediction.features import (
     crear_caracteristicas,
     crear_caracteristicas_futuras,
 )
+from src.prediction.markov import NUMEROS, entrenar_markov, preparar_secuencia
 from src.prediction.ml_model import (
     entrenar_modelo_ml,
     obtener_probabilidades,
@@ -22,13 +23,42 @@ MODELOS_DISPONIBLES = (
     "Regresión logística",
     "Árboles potenciados",
     "Uniforme",
+    "Markov",
 )
+
+
+def _predecir_siguiente_markov(historial, cantidad):
+    secuencia = preparar_secuencia(historial)
+    datos = secuencia.datos
+    if datos.empty:
+        raise ValueError("Markov necesita al menos un resultado conocido.")
+    ultimo = datos.iloc[-1]
+    if (
+        not secuencia.filas_validas[-1] or secuencia.ambiguas[-1]
+        or ultimo["sorteo"] != datos["sorteo"].max()
+    ):
+        raise ValueError("El último sorteo no tiene un estado inicial inequívoco.")
+
+    modelo = entrenar_markov(secuencia)
+    origen = secuencia.numeros[-1]
+    return {
+        "modelo": "Markov",
+        "fecha_objetivo": None,
+        "hora_objetivo": None,
+        "sorteo_origen": int(ultimo["sorteo"]),
+        "numero_origen": NUMEROS[origen],
+        "transiciones_origen": int(modelo.conteos[origen].sum()),
+        "transiciones_totales": modelo.muestra,
+        "sorteos_entrenamiento": len(datos),
+        "probabilidades": modelo.probabilidades[origen],
+        "ranking": modelo.ranking(origen, cantidad),
+    }
 
 
 def generar_prediccion(
     historial,
-    fecha_objetivo,
-    hora_objetivo,
+    fecha_objetivo=None,
+    hora_objetivo=None,
     modelo_nombre="Regresión logística",
     cantidad=5,
 ):
@@ -46,6 +76,14 @@ def generar_prediccion(
         raise ValueError(
             "El ranking debe contener 3, 5 o 10 números."
         )
+
+    if modelo_nombre == "Markov":
+        if fecha_objetivo is not None or hora_objetivo is not None:
+            raise ValueError("Markov estima el siguiente sorteo del historial sin asignarle fecha ni hora.")
+        return _predecir_siguiente_markov(historial, cantidad)
+
+    if fecha_objetivo is None or hora_objetivo is None:
+        raise ValueError("Selecciona la fecha y la hora del sorteo objetivo.")
 
     datos = historial.sort_values(
         ["fecha", "hora", "sorteo"]

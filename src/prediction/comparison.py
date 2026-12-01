@@ -1,163 +1,114 @@
+from itertools import product
 
 import numpy as np
 import pandas as pd
 
 from src.prediction.bayesian import ModeloBayesiano
 from src.prediction.features import crear_caracteristicas
+from src.prediction.markov import CONFIGURACION_MARKOV, entrenar_markov, preparar_secuencia
 from src.prediction.metrics import evaluar_probabilidades
-from src.prediction.ml_model import (
-    entrenar_modelo_ml,
-    obtener_probabilidades,
-)
-from src.prediction.tree_model import (
-    entrenar_modelo_arboles,
-    obtener_probabilidades_arboles,
-)
+from src.prediction.ml_model import entrenar_modelo_ml, obtener_probabilidades
+from src.prediction.tree_model import entrenar_modelo_arboles, obtener_probabilidades_arboles
 
 
-def comparar_modelos(
-    entrenamiento,
-    validacion,
-    c_logistica=0.00001,
-):
-    """
-    Compara cuatro estrategias predictivas.
+INTENSIDADES_MARKOV = (10, 30, 100, 300)
+PREVIAS_MARKOV = ("uniforme", "bayesiana")
 
-    Todos los modelos se evalúan sobre los
-    mismos sorteos de validación.
 
-    Los datos deben estar ordenados
-    cronológicamente.
-    """
-
-    if entrenamiento.empty or validacion.empty:
-        raise ValueError(
-            "Entrenamiento y validación no pueden estar vacíos."
-        )
-
-    columnas_orden = ["fecha", "hora", "sorteo"]
-
-    train = entrenamiento.sort_values(
-        columnas_orden
-    ).copy()
-
-    test = validacion.sort_values(
-        columnas_orden
-    ).copy()
-
-    if (
-        tuple(train[columnas_orden].iloc[-1])
-        >= tuple(test[columnas_orden].iloc[0])
+def _preparar_bloques(entrenamiento, evaluaciones):
+    bloques = [preparar_secuencia(bloque) for bloque in (entrenamiento, *evaluaciones)]
+    if any(bloque.datos.empty or not bloque.filas_validas.all() for bloque in bloques):
+        raise ValueError("Cada bloque debe contener sorteos con ID, fecha, hora y número válidos.")
+    if any(
+        anterior.instantes.iat[-1] >= posterior.instantes.iat[0]
+        for anterior, posterior in zip(bloques, bloques[1:])
     ):
-        raise ValueError(
-            "La validación debe ser posterior al entrenamiento."
-        )
+        raise ValueError("Los bloques deben ser cronológicos y sus horarios no pueden solaparse.")
+    secuencia = preparar_secuencia(pd.concat([bloque.datos for bloque in bloques], ignore_index=True))
+    return bloques[0], secuencia
 
-    # Construimos características con el historial
-    # disponible hasta cada sorteo.
-    historial = pd.concat(
-        [train, test],
-        ignore_index=True,
-    )
 
-    caracteristicas = crear_caracteristicas(historial)
+def _elegibles(secuencia):
+    """Un objetivo común tiene tres predecesores consecutivos verificables."""
+    transiciones = secuencia.transiciones_validas
+    elegibles = np.zeros(len(transiciones), dtype=bool)
+    elegibles[3:] = transiciones[3:] & transiciones[2:-1] & transiciones[1:-2]
+    return elegibles
 
-    train_ml = caracteristicas.iloc[
-        :len(train) - 3
-    ].copy()
 
-    test_ml = caracteristicas.iloc[
-        len(train) - 3:
-    ].copy()
-
-    if len(test_ml) != len(test):
-        raise ValueError(
-            "La cantidad de sorteos de validación no coincide."
-        )
-
-    reales = test["numero"].astype(int).to_numpy()
-
+def seleccionar_suavizado_markov(entrenamiento, validacion):
+    train, secuencia = _preparar_bloques(entrenamiento, (validacion,))
+    inicio = len(train.datos)
+    indices = np.flatnonzero(_elegibles(secuencia)[inicio:]) + inicio
+    if not len(indices):
+        raise ValueError("No hay sorteos evaluables para seleccionar el suavizado.")
+    estados = secuencia.numeros[indices - 1]
+    reales = secuencia.numeros[indices]
     resultados = []
+    for intensidad, previa in product(INTENSIDADES_MARKOV, PREVIAS_MARKOV):
+        modelo = entrenar_markov(train, intensidad, previa)
+        log_loss = -np.log(modelo.probabilidades[estados, reales]).mean()
+        resultados.append({"intensidad": intensidad, "previa": previa, "log_loss": log_loss})
+    tabla = pd.DataFrame(resultados).sort_values("log_loss", kind="stable", ignore_index=True)
+    return (int(tabla.at[0, "intensidad"]), tabla.at[0, "previa"]), tabla
 
-    def registrar(nombre, probabilidades):
-        metricas = evaluar_probabilidades(
-            probabilidades,
-            reales,
-        )
 
-        resultados.append({
-            "modelo": nombre,
-            **metricas,
-        })
+def _predecir_modelos(train, secuencia, indices, suavizado, c_logistica):
+    datos_train = train.datos
+    entrenamiento_ml = crear_caracteristicas(datos_train).iloc[_elegibles(train)[3:]]
+    if entrenamiento_ml["numero"].nunique() < 2:
+        raise ValueError("El entrenamiento requiere al menos dos clases en sorteos evaluables.")
+    # Las características de evaluación solo desplazan resultados hacia delante.
+    objetivos_ml = crear_caracteristicas(secuencia.datos).iloc[indices - 3]
 
-    # 1. Modelo uniforme
-    probabilidades_uniformes = np.full(
-        (len(test), 100),
-        0.01,
-    )
-
-    registrar(
-        "Uniforme",
-        probabilidades_uniformes,
-    )
-
-    # 2. Modelo bayesiano
     bayesiano = ModeloBayesiano(alpha=1.0)
+    bayesiano.actualizar(datos_train.loc[~train.ids_repetidos, "numero"])
+    logistica = entrenar_modelo_ml(entrenamiento_ml, c=c_logistica)
+    arboles = entrenar_modelo_arboles(entrenamiento_ml)
+    markov = entrenar_markov(train, *suavizado)
+    return {
+        "Uniforme": np.full((len(indices), 100), 0.01),
+        "Bayesiano": np.tile(bayesiano.probabilidades().to_numpy(dtype=float), (len(indices), 1)),
+        "Regresión logística": obtener_probabilidades(logistica, objetivos_ml),
+        "Árboles potenciados": obtener_probabilidades_arboles(arboles, objetivos_ml),
+        "Markov": markov.probabilidades[secuencia.numeros[indices - 1]],
+    }
 
-    bayesiano.actualizar(train["numero"])
 
-    distribucion = (
-        bayesiano.probabilidades()
-        .to_numpy(dtype=float)
-    )
+def comparar_periodos(entrenamiento, periodos, *, suavizado=CONFIGURACION_MARKOV, c_logistica=0.00001):
+    """Ajuste estático y predicciones a un paso sobre el mismo conjunto de objetivos."""
+    if not periodos:
+        raise ValueError("Se requiere al menos un período de evaluación.")
+    train, secuencia = _preparar_bloques(entrenamiento, periodos.values())
+    inicio = len(train.datos)
+    elegibles = _elegibles(secuencia)
+    indices = np.flatnonzero(elegibles[inicio:]) + inicio
+    if not len(indices):
+        raise ValueError("No hay sorteos evaluables en el intervalo posterior al entrenamiento.")
 
-    probabilidades_bayesianas = np.tile(
-        distribucion,
-        (len(test), 1),
-    )
+    probabilidades = _predecir_modelos(train, secuencia, indices, suavizado, c_logistica)
+    resultados = []
+    for nombre, periodo in periodos.items():
+        fin = inicio + len(periodo)
+        seleccion = (indices >= inicio) & (indices < fin)
+        if not seleccion.any():
+            raise ValueError(f"El período {nombre} no contiene sorteos evaluables.")
+        reales = secuencia.numeros[indices[seleccion]]
+        candidatos = secuencia.datos["sorteo"].iloc[inicio:fin]
+        for modelo, estimaciones in probabilidades.items():
+            resultados.append({
+                "periodo": nombre,
+                "modelo": modelo,
+                **evaluar_probabilidades(estimaciones[seleccion], reales),
+                "sorteos_excluidos": len(periodo) - len(reales),
+                "primer_sorteo_periodo": int(candidatos.iloc[0]),
+                "ultimo_sorteo_periodo": int(candidatos.iloc[-1]),
+            })
+        inicio = fin
+    return pd.DataFrame(resultados).sort_values("log_loss", kind="stable", ignore_index=True)
 
-    registrar(
-        "Bayesiano",
-        probabilidades_bayesianas,
-    )
 
-    # 3. Regresión logística
-    logistica = entrenar_modelo_ml(
-        train_ml,
-        c=c_logistica,
-    )
-
-    probabilidades_logisticas = (
-        obtener_probabilidades(
-            logistica,
-            test_ml,
-        )
-    )
-
-    registrar(
-        "Regresión logística",
-        probabilidades_logisticas,
-    )
-
-    # 4. Árboles potenciados
-    arboles = entrenar_modelo_arboles(
-        train_ml
-    )
-
-    probabilidades_arboles = (
-        obtener_probabilidades_arboles(
-            arboles,
-            test_ml,
-        )
-    )
-
-    registrar(
-        "Árboles potenciados",
-        probabilidades_arboles,
-    )
-
-    return (
-        pd.DataFrame(resultados)
-        .sort_values("log_loss")
-        .reset_index(drop=True)
-    )
+def comparar_modelos(entrenamiento, validacion, c_logistica=0.00001, *, suavizado=CONFIGURACION_MARKOV):
+    return comparar_periodos(
+        entrenamiento, {"Validación": validacion}, suavizado=suavizado, c_logistica=c_logistica,
+    ).drop(columns=["periodo", "sorteos_excluidos", "primer_sorteo_periodo", "ultimo_sorteo_periodo"])

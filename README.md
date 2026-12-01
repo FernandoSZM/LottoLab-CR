@@ -24,6 +24,78 @@ más de siete días, la aplicación identifica la consulta como demostración y
 usa como fecha inicial el día posterior al último registro. Las frecuencias y
 estimaciones no demuestran una ventaja predictiva.
 
+## Markov y transiciones
+
+En **Inicio**, elige **Markov** en los ajustes avanzados. La estimación
+describe el siguiente sorteo después del último resultado cargado. Usa ese
+número como estado inicial y muestra cuántas transiciones válidas parten de él.
+La estimación queda vinculada a ese sorteo consecutivo y carece de fecha u hora
+asignada. El modelo predeterminado sigue siendo regresión logística.
+
+En **Transiciones**, elige un número para ver sus apariciones, predecesores y
+sucesores observados. La frecuencia de sucesores tiene como denominador las
+salidas válidas desde ese número. La de predecesores usa las entradas válidas
+hacia él. La matriz permite alternar conteos y probabilidades suavizadas.
+El aviso de muestra reducida, por debajo de 20 transiciones, es descriptivo.
+
+### Método
+
+La matriz de primer orden contiene 100 orígenes por 100 destinos, del
+`00` al `99`. Se ordena por fecha, hora e ID y se cuenta un par adyacente
+solo si el ID aumenta exactamente en uno. Se informan las exclusiones por
+huecos, datos inválidos y cronología ambigua, incluidos IDs repetidos,
+horarios idénticos e inversiones de ID. Los horarios especiales y los días
+sin sorteos son compatibles con pares consecutivos. Las apariciones y la
+previa bayesiana usan resultados válidos con ID único.
+
+Para el origen (i) y el destino (j), la probabilidad suavizada es
+`(conteo[i,j] + λ × previa[j]) / (salidas[i] + λ)`. Una fila sin
+observaciones usa la previa completa. La previa uniforme asigna 1 % a
+cada número y la bayesiana usa la frecuencia marginal con un pseudoconteo
+por número. Se probaron `λ = 10, 30, 100, 300` con ambas previas y se eligió
+por menor log loss de validación. La configuración del predictor y del
+explorador usa el resultado de esa selección, previa uniforme con `λ = 300`.
+
+### Evaluación cronológica
+
+| Bloque | Sorteos | Uso |
+| --- | --- | --- |
+| Entrenamiento de desarrollo | #16907–#20954 | Ajuste inicial |
+| Validación de desarrollo | #20955–#21966 | Selección del suavizado |
+| Prueba histórica reservada | #21967–#23231 | Evaluación fuera de muestra |
+| Período adicional | Desde #23232 | Segunda evaluación fuera de muestra |
+
+El protocolo usa ajuste estático y predicción a un paso. Para ambas
+pruebas se ajustan los cinco modelos con los datos hasta #21966 y se
+mantienen fijos sus parámetros. Cada predicción puede usar como entrada
+los resultados ya observados antes del objetivo. Los cinco modelos se
+evalúan en los mismos sorteos, con tres predecesores consecutivos
+verificables para cubrir las características de los modelos existentes.
+Se publican log loss, aciertos y tasas Top 3, 5 y 10, y los empates entre
+las posiciones `k` y `k+1`. El ranking desempata por número ascendente y
+se informa también la tasa limitada a sorteos sin empate en el corte.
+
+En **Laboratorio** se puede alternar entre la comparación archivada y el
+informe con Markov. Para reproducir la comparación con el CSV original y
+los JSON locales de auditoría ya descargados, ejecuta desde la raíz.
+
+```bash
+python -m scripts.generar_comparacion \
+  --csv data/processed/nuevos_tiempos.csv --auditoria-jps data/audit/jps \
+  --output /tmp/comparacion_markov_local.csv
+```
+
+El comando verifica los hashes y concilia los sorteos solapados por ID,
+fecha, hora y número. Con solo el CSV se obtienen los dos bloques
+históricos. La ruta predeterminada es `results/comparacion_markov.csv`.
+Cada ejecución requiere una ruta de salida libre y se mantiene disponible
+`results/comparacion_modelos.csv` como archivo histórico.
+
+El informe local incluye 1.265 sorteos reservados y 992 adicionales. La
+referencia uniforme logró menor log loss que Markov en ambos períodos.
+La matriz muestra asociaciones históricas y, dada la dispersión entre
+10.000 pares posibles, numerosas celdas tienen pocos o ningún caso.
+
 ## Sincronizar con la JPS
 
 La CLI consulta el historial oficial de Nuevos Tiempos con GET. Las fechas son
