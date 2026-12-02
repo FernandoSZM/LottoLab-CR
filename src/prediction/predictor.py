@@ -3,9 +3,11 @@ import numpy as np
 import pandas as pd
 
 from src.prediction.bayesian import ModeloBayesiano
+from src.prediction.configuration import PARAMETROS_PREDICTOR
 from src.prediction.features import (
     crear_caracteristicas,
     crear_caracteristicas_futuras,
+    validar_objetivo_futuro,
 )
 from src.prediction.markov import NUMEROS, entrenar_markov, preparar_secuencia
 from src.prediction.ml_model import (
@@ -85,23 +87,16 @@ def generar_prediccion(
     if fecha_objetivo is None or hora_objetivo is None:
         raise ValueError("Selecciona la fecha y la hora del sorteo objetivo.")
 
-    datos = historial.sort_values(
-        ["fecha", "hora", "sorteo"]
-    ).reset_index(drop=True)
-
-    # Validamos el objetivo para todos los modelos.
-    entrada = crear_caracteristicas_futuras(
-        historial=datos,
-        fecha_objetivo=fecha_objetivo,
-        hora_objetivo=hora_objetivo,
-    )
+    secuencia = preparar_secuencia(historial, causal=True)
+    if modelo_nombre in ("Uniforme", "Bayesiano"):
+        validar_objetivo_futuro(secuencia, fecha_objetivo, hora_objetivo)
 
     if modelo_nombre == "Uniforme":
         probabilidades = np.full(100, 0.01)
 
     elif modelo_nombre == "Bayesiano":
         modelo = ModeloBayesiano(alpha=1.0)
-        modelo.actualizar(datos["numero"])
+        modelo.actualizar(historial["numero"])
 
         probabilidades = (
             modelo.probabilidades()
@@ -109,12 +104,13 @@ def generar_prediccion(
         )
 
     else:
-        entrenamiento = crear_caracteristicas(datos)
+        entrada = crear_caracteristicas_futuras(secuencia, fecha_objetivo, hora_objetivo)
+        entrenamiento = crear_caracteristicas(secuencia)
 
         if modelo_nombre == "Regresión logística":
             modelo = entrenar_modelo_ml(
                 entrenamiento,
-                c=0.00001,
+                c=PARAMETROS_PREDICTOR.c_logistica,
             )
             probabilidades = obtener_probabilidades(
                 modelo,
@@ -178,7 +174,7 @@ def generar_prediccion(
             pd.Timestamp(fecha_objetivo).date()
         ),
         "hora_objetivo": str(hora_objetivo)[:5],
-        "sorteos_entrenamiento": len(datos),
+        "sorteos_entrenamiento": len(historial),
         "probabilidades": probabilidades,
         "ranking": ranking,
     }

@@ -27,6 +27,8 @@ htmlcov/
 data/raw/
 data/processed/
 /data/audit/jps/
+/results/backtesting/
+/results/azar/
 
 # 7. Archivos del sistema operativo
 .DS_Store

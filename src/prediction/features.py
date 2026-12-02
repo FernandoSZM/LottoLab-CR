@@ -1,150 +1,63 @@
+from datetime import time
 
 import pandas as pd
 
+from src.prediction.markov import SecuenciaSorteos, objetivos_con_predecesores, preparar_secuencia
 
-def crear_caracteristicas(df):
-    """
-    Prepara características para machine learning.
 
-    Cada fila utiliza exclusivamente información
-    disponible antes del sorteo correspondiente.
-    """
-
-    columnas = {"sorteo", "fecha", "hora", "numero"}
-
-    if not columnas.issubset(df.columns):
-        raise ValueError("Faltan columnas obligatorias.")
-
-    datos = df.copy()
-
-    datos = datos.sort_values(
-        ["fecha", "hora", "sorteo"]
-    ).reset_index(drop=True)
-
-    # Características del sorteo que vamos a predecir.
-    datos["dia_semana"] = datos["fecha"].dt.day_of_week
-
-    datos["mes"] = datos["fecha"].dt.month
-
-    datos["horario"] = (
-        datos["hora"].astype(str).str[:5]
-    )
-
-    # Resultados anteriores: nunca el actual.
-    datos["numero_anterior"] = datos["numero"].shift(1)
-
-    datos["numero_hace_2"] = datos["numero"].shift(2)
-
-    datos["numero_hace_3"] = datos["numero"].shift(3)
-
-    # Terminaciones de resultados anteriores.
-    datos["terminacion_anterior"] = (
-        datos["numero_anterior"].str[-1]
-    )
-
-    datos["terminacion_hace_2"] = (
-        datos["numero_hace_2"].str[-1]
-    )
-
-    datos["terminacion_hace_3"] = (
-        datos["numero_hace_3"].str[-1]
-    )
-
-    # Eliminamos las primeras filas sin historial suficiente.
-    datos = datos.dropna(
-        subset=[
-            "numero_anterior",
-            "numero_hace_2",
-            "numero_hace_3",
-        ]
-    ).reset_index(drop=True)
-
+def _calendario(datos):
+    datos["dia_semana"] = datos["fecha"].dt.day_of_week.fillna(-1).astype("int32")
+    datos["mes"] = datos["fecha"].dt.month.fillna(-1).astype("int32")
+    datos["horario"] = datos["hora"].astype("string").str[:5]
     return datos
 
 
-def crear_caracteristicas_futuras(
-    historial,
-    fecha_objetivo,
-    hora_objetivo,
-):
-    """
-    Construye las características de un sorteo
-    cuyo resultado todavía no conocemos.
+def _agregar_rezagos(datos, anteriores):
+    for origen, numeros in zip(("anterior", "hace_2", "hace_3"), anteriores):
+        datos[f"numero_{origen}"] = numeros
+        datos[f"terminacion_{origen}"] = datos[f"numero_{origen}"].str[-1]
+    return datos
 
-    Utiliza únicamente los resultados anteriores
-    disponibles en el historial.
-    """
 
-    columnas = {"sorteo", "fecha", "hora", "numero"}
+def _secuencia(historial):
+    if isinstance(historial, SecuenciaSorteos):
+        return historial
+    return preparar_secuencia(historial, causal=True)
 
-    if not columnas.issubset(historial.columns):
-        raise ValueError(
-            "El historial no tiene las columnas necesarias."
-        )
 
-    if len(historial) < 3:
-        raise ValueError(
-            "Se necesitan al menos tres sorteos anteriores."
-        )
+def crear_caracteristicas(historial, *, secuencia_ordenada=False):
+    """Construye rezagos consecutivos. La opción ordenada conserva las posiciones."""
+    secuencia = _secuencia(historial)
+    datos = _calendario(secuencia.datos.copy())
+    anteriores = [
+        datos["numero"].shift(lag).where(objetivos_con_predecesores(secuencia, lag))
+        for lag in (1, 2, 3)
+    ]
+    datos = _agregar_rezagos(datos, anteriores)
+    if secuencia_ordenada:
+        return datos
+    return datos.loc[datos["numero_hace_3"].notna()].reset_index(drop=True)
 
-    fecha_objetivo = pd.Timestamp(
-        fecha_objetivo
-    ).normalize()
 
-    hora_objetivo = str(
-        hora_objetivo
-    )[:5]
+def validar_objetivo_futuro(secuencia, fecha_objetivo, hora_objetivo):
+    if len(secuencia.datos) < 3:
+        raise ValueError("Se necesitan al menos tres sorteos anteriores.")
+    fecha = pd.Timestamp(fecha_objetivo).normalize()
+    hora = str(hora_objetivo)[:5]
+    hora_local = time.fromisoformat(hora)
+    instante = fecha + pd.Timedelta(hours=hora_local.hour, minutes=hora_local.minute)
+    if pd.isna(instante) or not (secuencia.instantes.max() < instante):
+        raise ValueError("El sorteo objetivo debe ser posterior al último sorteo del historial.")
+    return fecha, hora
 
-    # Ordenamos el historial cronológicamente.
-    datos = historial.sort_values(
-        ["fecha", "hora", "sorteo"]
-    ).reset_index(drop=True)
 
-    ultima_fecha = pd.Timestamp(
-        datos.iloc[-1]["fecha"]
-    ).normalize()
+def crear_caracteristicas_futuras(historial, fecha_objetivo, hora_objetivo):
+    """Usa el calendario del objetivo y los tres últimos resultados consecutivos conocidos."""
+    secuencia = _secuencia(historial)
+    fecha, hora = validar_objetivo_futuro(secuencia, fecha_objetivo, hora_objetivo)
+    if not objetivos_con_predecesores(secuencia, 2)[-1]:
+        raise ValueError("Se necesitan tres sorteos anteriores consecutivos e inequívocos.")
 
-    ultima_hora = str(
-        datos.iloc[-1]["hora"]
-    )[:5]
-
-    # No permitir estimar sorteos anteriores
-    # al último resultado disponible.
-    if (
-        fecha_objetivo,
-        hora_objetivo,
-    ) <= (
-        ultima_fecha,
-        ultima_hora,
-    ):
-        raise ValueError(
-            "El sorteo objetivo debe ser posterior "
-            "al último sorteo del historial."
-        )
-
-    ultimos = (
-        datos["numero"]
-        .astype(str)
-        .tail(3)
-        .tolist()
-    )
-
-    anterior = ultimos[-1]
-    hace_2 = ultimos[-2]
-    hace_3 = ultimos[-3]
-
-    return pd.DataFrame(
-        [
-            {
-                "dia_semana": fecha_objetivo.day_of_week,
-                "mes": fecha_objetivo.month,
-                "horario": hora_objetivo,
-                "numero_anterior": anterior,
-                "numero_hace_2": hace_2,
-                "numero_hace_3": hace_3,
-                "terminacion_anterior": anterior[-1],
-                "terminacion_hace_2": hace_2[-1],
-                "terminacion_hace_3": hace_3[-1],
-            }
-        ]
-    )
+    entrada = _calendario(pd.DataFrame({"fecha": [fecha], "hora": [hora]}))
+    anteriores = [pd.Series([numero], dtype="string") for numero in secuencia.datos["numero"].iloc[-3:][::-1]]
+    return _agregar_rezagos(entrada, anteriores).drop(columns=["fecha", "hora"])

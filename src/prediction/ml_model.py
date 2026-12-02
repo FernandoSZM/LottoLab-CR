@@ -6,6 +6,8 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
 
+from src.prediction.configuration import PARAMETROS_WALK_FORWARD_ORIGINAL
+
 
 CARACTERISTICAS = [
     "dia_semana",
@@ -21,7 +23,7 @@ CARACTERISTICAS = [
 
 
 
-def crear_modelo_ml(c=0.01):
+def crear_modelo_ml(c=PARAMETROS_WALK_FORWARD_ORIGINAL.c_logistica):
     """
     Crea un modelo multiclase regularizado
     para estimar probabilidades de 00 a 99.
@@ -54,7 +56,7 @@ def crear_modelo_ml(c=0.01):
     )
 
 
-def entrenar_modelo_ml(datos, c=0.01):
+def entrenar_modelo_ml(datos, c=PARAMETROS_WALK_FORWARD_ORIGINAL.c_logistica):
     """
     Entrena el modelo con las características
     y el número ganador de cada sorteo.

@@ -96,6 +96,217 @@ referencia uniforme logró menor log loss que Markov en ambos períodos.
 La matriz muestra asociaciones históricas y, dada la dispersión entre
 10.000 pares posibles, numerosas celdas tienen pocos o ningún caso.
 
+## Backtesting walk-forward
+
+En **Backtesting**, elige las estrategias y el período de evaluación.
+**Ejecutar simulación** recorre el historial y guarda la ejecución localmente.
+Puedes volver a abrirla en **Ejecuciones guardadas**. La página ofrece
+comparación, curvas acumuladas y móviles, y un historial Top 5 de 50 filas
+por página. El CSV incluye todos los registros que cumplen los filtros y
+puede incluir las 100 probabilidades.
+
+La CLI funciona con el CSV local y puede ampliarlo con la auditoría de JPS
+ya descargada y verificada por SHA-256.
+
+```bash
+python -m scripts.ejecutar_backtesting --auditoria-jps data/audit/jps
+python -m scripts.ejecutar_backtesting --auditoria-jps data/audit/jps --perfil historico
+python -m scripts.ejecutar_backtesting --auditoria-jps data/audit/jps \
+  --estrategias logistica arboles --desde 2026-11-01 --hasta 2026-11-30
+```
+
+Usa `--inicio 0` para empezar en el primer sorteo elegible. El
+entrenamiento inicial predeterminado exige 500 resultados observables
+anteriores. `--desde` y `--hasta` incluyen esas fechas y permiten usar el
+historial anterior al período como entrenamiento. `--reentrenar-cada`
+controla la frecuencia de ajuste de los modelos costosos. La CLI
+incluye la referencia uniforme y usa solo estrategias rápidas por defecto.
+
+El perfil `predictor` usa los hiperparámetros del predictor principal.
+El perfil `historico` reproduce los valores del primer walk-forward.
+Ambos comparten el protocolo de reentrenamiento y de mezcla uniforme
+del walk-forward. Los parámetros se guardan con cada ejecución.
+
+| Perfil | Intensidad de Markov (previa uniforme) | C de logística |
+|---|---:|---:|
+| `predictor` (predeterminado) | 300 | 0,00001 |
+| `historico` | 100 | 0,01 |
+
+### Protocolo y métricas
+
+- En cada paso se pronostica con el prefijo conocido, se revela el ganador
+  y luego se actualiza el historial. La comparación usa objetivos comunes.
+  Markov exige un predecesor consecutivo y los modelos ML exigen tres y
+  al menos dos clases previas de entrenamiento. Cada estrategia puede
+  entrar con menos historial cuando sus datos y las otras estrategias
+  seleccionadas lo permiten.
+- El mismo instante se resuelve como un bloque indivisible. Sus filas se
+  excluyen cuando comparten marca temporal. Las repeticiones de ID y las
+  inversiones cronológicas se excluyen al encontrarlas. Los huecos y las
+  filas inválidas interrumpen las transiciones y los rezagos. Se
+  guardan los motivos de exclusión y los registros sin fecha aparecen
+  como datos inválidos, incluso si el período está acotado.
+- El bayesiano acumulativo y las ventanas de 100, 250, 500 y 1.000
+  observaciones usan un pseudoconteo por número. Una ventana se llena
+  gradualmente con los resultados disponibles. El exponencial usa una
+  semivida de 250 resultados y el mismo suavizado. Markov actualiza solo
+  los pares válidos y emplea la intensidad fijada por el perfil.
+- Logística emplea el `C` del perfil y árboles conserva sus parámetros
+  estructurales con semilla fija y parada temprana desactivada. Ambos ajustan
+  transformaciones y pesos solo sobre ejemplos anteriores al objetivo.
+  Mezclan 0,1 % de la distribución uniforme para asignar masa a clases
+  aún no observadas. El ajuste cada 100 resultados observados mantiene
+  fijos pesos y transformaciones entre ajustes, mientras los rezagos se
+  actualizan en cada paso. `--reentrenar-cada 1` ajusta en cada objetivo
+  evaluable. Esta corrida usa hiperparámetros fijos y carece de búsqueda
+  sobre los objetivos evaluados.
+- Se informan aciertos, fallos, rachas descriptivas y tasas Top 1, 3, 5 y
+  10, log loss y Brier multiclase como suma de errores cuadrados sobre
+  los 100 números. El orden descendente de probabilidad desempata por
+  número ascendente. La tasa esperada con desempate aleatorio reparte
+  las plazas restantes entre los números que empatan. Las dos tasas
+  tienen curvas acumuladas y móviles. Los deltas frente a la referencia
+  uniforme usan sus aciertos sobre los mismos sorteos y con la misma regla
+  de desempate. Los deltas frente a `K/100` usan una probabilidad teórica fija.
+- Los intervalos puntuales de Wilson al 95 % describen los aciertos binarios
+  con desempate determinista bajo independencia y probabilidad de acierto
+  constante. La dependencia temporal, la heterogeneidad y el reentrenamiento
+  pueden alterar la cobertura. Las tasas fraccionarias y las diferencias
+  entre modelos quedan como estimaciones descriptivas. También se guardan
+  resúmenes por año y horario local. Una evaluación prospectiva requiere
+  predicciones registradas antes del sorteo.
+
+### Archivos y rendimiento medido
+
+Cada ejecución queda en `results/backtesting/<id>/`, ignorado por Git.
+`predicciones.parquet` contiene el historial y las columnas `p_00` a
+`p_99`. Junto a él se guardan las exclusiones, resúmenes y metadatos con
+la huella del historial, las versiones, la configuración y la etiqueta
+`simulacion_retrospectiva`. Los informes de comparación anteriores
+siguen disponibles en **Laboratorio**.
+
+La corrida rápida del perfil histórico procesó 7.317 sorteos y evaluó 6.814 comunes a
+las ocho estrategias. Hubo 500 exclusiones iniciales, dos por cronología
+ambigua y una por falta de predecesor consecutivo. La simulación tomó
+0,80 s y el guardado 0,34 s. La referencia uniforme obtuvo el menor
+log loss y Brier en esta corrida. Consulta el
+[resumen de la corrida rápida](results/resumen_backtesting_rapido.csv).
+
+La corrida rápida con perfil `predictor` evaluó los mismos 6.814
+sorteos en 1,02 s. Uniforme obtuvo log loss 4,60517 y Brier 0,99000,
+frente a 4,61676 y 0,99027 para Markov. El Top 5 uniforme fue 5,44 %
+con desempate por número ascendente y 5,00 % con desempate aleatorio.
+Markov obtuvo 5,02 % y 5,19 %, respectivamente. Las corridas de
+Markov y logística con ambos perfiles se compararon sobre 6.812 objetivos.
+
+| Perfil | Tiempo | Log loss uniforme | Log loss Markov | Log loss logística |
+|---|---:|---:|---:|---:|
+| `predictor` | 41,80 s | 4,60517 | 4,61674 | 4,62609 |
+| `historico` | 34,56 s | 4,60517 | 4,67257 | 4,62750 |
+
+Logística y árboles, ejecutados juntos con dos hilos y un ajuste por
+modelo en cada muestra, tardaron 8,69 s para 82 objetivos tempranos y
+13,70 s para 90 objetivos recientes. Un recorrido completo con ajustes
+cada 100 sorteos requeriría unos 69 ajustes por modelo. Extrapolar los
+dos tiempos observados da un orden de magnitud de 10 a 16 minutos en
+este equipo, sujeto al tamaño creciente del entrenamiento. Esta
+estimación procede de las dos pruebas reducidas.
+
+## Laboratorio de patrones
+
+Abre **Laboratorio → Patrones del historial** para examinar una corrida,
+filtrar las pruebas y descargar su informe. La CLI usa el CSV y,
+opcionalmente, los archivos de auditoría ya descargados.
+
+```bash
+python -m scripts.analizar_azar --auditoria-jps data/audit/jps --permutaciones 4999
+```
+
+`--permutaciones` tiene un valor predeterminado de 1999. Con
+`--semilla`, `--max-retardo` y `--alpha` se puede reproducir o
+adaptar el protocolo. Cada corrida crea un directorio en
+`results/azar/<id>/` con informe, metadatos, pruebas, matrices, ventanas
+y espectros. Los metadatos guardan la huella del historial normalizado,
+las exclusiones, los tramos, la semilla y las versiones de las dependencias.
+
+### Hipótesis y método
+
+- **Uniformidad.** Déficit de entropía de Shannon frente a la distribución
+  equiprobable de 100 o 10 categorías, calibrado por simulación multinomial.
+  Se informa la estimación de Miller–Madow junto a la entropía observada,
+  máxima y normalizada. La corrección es de primer orden y puede superar
+  ligeramente el máximo teórico. [Paninski, 2003](https://doi.org/10.1162/089976603321780272)
+- **Independencia.** ACF en los retardos 1–60 para números, decenas,
+  terminaciones e indicadores de paridad, rango, decena y terminación.
+  Los productos y los pares se cuentan dentro de tramos ininterrumpidos.
+  Las bandas son puntuales y los p de ACF y Ljung–Box (10, 30 y 60)
+  usan aproximaciones de ruido blanco, con el número real de pares por
+  retardo y un mínimo de observaciones. Wald–Wolfowitz compara cada
+  categoría con su complemento y suma las esperanzas y varianzas por
+  tramo. [NIST sobre ACF](https://www.itl.nist.gov/div898/handbook/eda/section3/eda35c.htm),
+  [Ljung–Box](https://www.itl.nist.gov/div898/software/dataplot/refman1/auxillar/ljungbox.htm)
+  y [rachas](https://www.itl.nist.gov/div898/handbook/eda/section3/eda35d.htm).
+- **Información mutua y transiciones.** Retardos 1, 2, 3, 5, 7, 10,
+  15, 20, 30, 45 y 60 para la información mutua y las cuatro combinaciones
+  decena/terminación a un paso. Las permutaciones conservan los márgenes
+  de cada tramo y la geometría de pares solapados. El efecto de información
+  mutua es el exceso sobre la media nula. La entropía condicional corregida
+  resta ese exceso a la entropía marginal corregida del destino. Ambas
+  correcciones son estimaciones y pueden quedar fuera de los límites
+  teóricos, especialmente con tablas dispersas.
+- **Estabilidad temporal.** El contraste por año permuta dentro de cada
+  horario, el de horario dentro de cada año y el de día de la semana
+  dentro de cada combinación de año y horario. Las horas locales se
+  agrupan en mediodía (antes de 15:00), tarde (15:00–18:29) y noche
+  (desde 18:30). Para las ventanas, la distancia Jensen–Shannon en base 2
+  compara dos bloques adyacentes de 100, 250, 500 o 1.000 sorteos dentro
+  de un tramo. Se recorre el 10 % del ancho por paso y se calibra el
+  máximo sobre todos los cortes de cada contraste. La prueba supone
+  intercambiabilidad dentro del tramo.
+- **Periodicidad.** El periodograma en sorteos usa el tramo consecutivo
+  más largo. Lomb–Scargle usa días transcurridos entre instantes reales
+  con muestreo irregular. Los picos son descriptivos.
+  [SciPy sobre periodogramas](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.periodogram.html)
+  y [Lomb–Scargle](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.lombscargle.html).
+
+Se aplica Holm dentro de cada familia predefinida. Las pruebas Monte Carlo
+usan `(extremos + 1)/(réplicas + 1)`. Los p de cada mitad sirven para
+examinar estabilidad. Un candidato automático debe pasar Holm en ACF
+o información mutua y conservar dirección y evidencia nominal en ambas
+mitades. El historial completo y las dos mitades ya fueron explorados.
+[Convención de permutación de SciPy](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.permutation_test.html)
+
+### Resultados del historial local
+
+Entre el 2 de enero de 2019 y el 30 de noviembre de 2026 se analizaron
+7.315 de 7.317 sorteos. Dos registros con el mismo instante separaron
+tramos de 2.312 y 5.003. Con semilla 20261202 y 4.999 réplicas, la
+corrida tomó 90,49 s de análisis, 0,07 s de carga y 0,06 s de guardado.
+
+De 1.658 contrastes evaluables, solo pasó Holm el barrido de **decenas
+con ventanas de 100 sorteos**. La distancia Jensen–Shannon fue 0,3951
+en el sorteo 20311 del 15 de abril de 2023 a las 19:30
+(p bruto 0,0024, p Holm 0,0288). La decena 7 pasó de 3 a 18
+apariciones y la 4 de 14 a 3. Ambos bloques tuvieron una mezcla casi
+idéntica de horarios. Los máximos de las dos mitades dieron p de 0,0018
+y 0,2394, y las ventanas de 250, 500 y 1.000 tuvieron p Holm de 1.
+El hallazgo queda como **exploratorio**.
+
+La entropía observada del número completo fue 6,63479 de 6,64386 bits
+teóricos (p 0,6874, p Holm 1). A un sorteo de distancia, la información
+mutua del número completo fue 1,07838 bits frente a 1,06693 bits bajo
+permutación, un exceso de 0,01145 bits (p 0,1114, p Holm 1). Las cuatro
+transiciones agrupadas tuvieron V de Cramér de 0,033 a 0,037 y p Holm
+de al menos 0,8712. ACF, rachas, horario, día y año tampoco pasaron
+Holm. El informe de la corrida contiene el detalle de las nueve
+familias inferenciales y el CSV conserva todos los resultados.
+
+La evidencia actual favorece mantener la uniforme como referencia y
+aplazar nuevas estrategias. El cambio en decenas merece seguimiento
+prospectivo con una ventana y umbral fijados de antemano. Una futura
+réplica permitiría probar una frecuencia móvil de decenas suavizada
+hacia la uniforme, con log loss y Brier como criterios principales.
+
 ## Sincronizar con la JPS
 
 La CLI consulta el historial oficial de Nuevos Tiempos con GET. Las fechas son

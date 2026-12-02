@@ -9,7 +9,7 @@ from sklearn.preprocessing import OrdinalEncoder
 from src.prediction.ml_model import CARACTERISTICAS
 
 
-def crear_modelo_arboles():
+def crear_modelo_arboles(*, early_stopping="auto"):
     """
     Crea un modelo de árboles potenciados
     con variables categóricas.
@@ -38,6 +38,7 @@ def crear_modelo_arboles():
             range(len(CARACTERISTICAS))
         ),
         random_state=42,
+        early_stopping=early_stopping,
     )
 
     return Pipeline(
@@ -48,13 +49,13 @@ def crear_modelo_arboles():
     )
 
 
-def entrenar_modelo_arboles(datos):
+def entrenar_modelo_arboles(datos, *, early_stopping="auto"):
     """
     Entrena el modelo utilizando los
     resultados históricos disponibles.
     """
 
-    modelo = crear_modelo_arboles()
+    modelo = crear_modelo_arboles(early_stopping=early_stopping)
 
     modelo.fit(
         datos[CARACTERISTICAS],

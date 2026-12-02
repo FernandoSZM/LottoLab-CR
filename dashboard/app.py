@@ -327,7 +327,7 @@ def render_inicio():
 
     st.divider()
     st.subheader("Explora LottoLab")
-    col_stats, col_transiciones, col_lab, col_quality = st.columns(4)
+    col_stats, col_transiciones, col_lab, col_backtest, col_quality = st.columns(5)
 
     with col_stats:
         st.page_link(
@@ -347,6 +347,9 @@ def render_inicio():
 
     with col_transiciones:
         st.page_link(transiciones_page, label="Transiciones", icon=":material/route:", width="stretch")
+
+    with col_backtest:
+        st.page_link(backtesting_page, label="Backtesting", icon=":material/timeline:", width="stretch")
 
     with col_quality:
         st.page_link(
@@ -386,6 +389,13 @@ transiciones_page = st.Page(
     url_path="transiciones",
 )
 
+backtesting_page = st.Page(
+    "pages/5_Backtesting.py",
+    title="Backtesting",
+    icon=":material/timeline:",
+    url_path="backtesting",
+)
+
 calidad_page = st.Page(
     "pages/2_Calidad_de_Datos.py",
     title="Calidad de datos",
@@ -399,6 +409,7 @@ pagina_actual = st.navigation(
         estadisticas_page,
         transiciones_page,
         laboratorio_page,
+        backtesting_page,
         calidad_page,
     ],
     position="top",

@@ -3,9 +3,11 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from src.prediction.configuration import PARAMETROS_PREDICTOR
+
 
 NUMEROS = tuple(f"{numero:02d}" for numero in range(100))
-CONFIGURACION_MARKOV = (300, "uniforme")
+CONFIGURACION_MARKOV = (PARAMETROS_PREDICTOR.intensidad_markov, "uniforme")
 COLUMNAS_SORTEO = ["sorteo", "fecha", "hora", "numero"]
 
 
@@ -17,11 +19,14 @@ class SecuenciaSorteos:
     filas_validas: np.ndarray
     ids_repetidos: np.ndarray
     ambiguas: np.ndarray
+    inversiones: np.ndarray
     transiciones_validas: np.ndarray
     exclusiones: dict[str, int]
 
 
 def _id_entero(valor):
+    if isinstance(valor, (float, np.floating)) and 0 < valor < 2**53 and valor.is_integer():
+        return int(valor)
     texto = str(valor).strip()
     if len(texto) <= 19 and texto.isascii() and texto.isdecimal():
         numero = int(texto)
@@ -30,8 +35,8 @@ def _id_entero(valor):
     return None
 
 
-def preparar_secuencia(historial):
-    """Conserva las filas inválidas y valida los pares adyacentes por destino."""
+def preparar_secuencia(historial, *, causal=False):
+    """Valida pares por destino. En modo causal, un instante se resuelve como bloque."""
     if not set(COLUMNAS_SORTEO).issubset(historial.columns):
         raise ValueError("El historial no contiene las columnas de sorteos.")
     datos = historial[COLUMNAS_SORTEO].copy()
@@ -46,25 +51,55 @@ def preparar_secuencia(historial):
 
     numeros = datos["numero"].astype("string").str.strip()
     datos["numero"] = numeros.where(numeros.str.fullmatch(r"[0-9]{1,2}")).str.zfill(2)
-    datos = datos.sort_values(["instante", "sorteo"]).reset_index(drop=True)
+    datos = datos.sort_values(["instante", "sorteo", "numero"]).reset_index(drop=True)
     instantes = datos.pop("instante")
     ids = datos["sorteo"].to_numpy(dtype=np.int64, na_value=0)
     numeros = datos["numero"].fillna("-1").to_numpy(dtype=np.int64)
     filas_validas = (ids > 0) & (numeros >= 0) & instantes.notna().to_numpy()
-    ids_repetidos = datos["sorteo"].duplicated(keep=False).to_numpy() & (ids > 0)
+    ids_repetidos = datos["sorteo"].duplicated(keep="first" if causal else False).to_numpy() & (ids > 0)
     ambiguas = ids_repetidos | (instantes.duplicated(keep=False) & instantes.notna()).to_numpy()
+    inversiones = np.zeros(len(ids), dtype=bool)
+    inversiones[1:] = (ids[1:] > 0) & (ids[1:] < np.maximum.accumulate(ids[:-1]))
 
     invalidas = ~(filas_validas[:-1] & filas_validas[1:])
     diferencia = ids[1:] - ids[:-1]
+    if causal:
+        ambiguas |= inversiones
     pares_ambiguos = ~invalidas & (ambiguas[:-1] | ambiguas[1:] | (diferencia <= 0))
     huecos = ~(invalidas | pares_ambiguos) & (diferencia > 1)
     transiciones = np.zeros(len(datos), dtype=bool)
     transiciones[1:] = ~(invalidas | pares_ambiguos | huecos)
     return SecuenciaSorteos(
-        datos, instantes, numeros, filas_validas, ids_repetidos, ambiguas, transiciones,
+        datos, instantes, numeros, filas_validas, ids_repetidos, ambiguas, inversiones, transiciones,
         {"datos_invalidos": int(invalidas.sum()), "cronologia_ambigua": int(pares_ambiguos.sum()),
          "huecos": int(huecos.sum())},
     )
+
+
+def objetivos_con_predecesores(secuencia, cantidad):
+    """Indica objetivos con la cantidad solicitada de transiciones consecutivas."""
+    if cantidad < 0:
+        raise ValueError("La cantidad de predecesores debe ser no negativa.")
+    transiciones = secuencia.transiciones_validas
+    if cantidad == 0:
+        return secuencia.filas_validas & ~secuencia.ambiguas
+    elegibles = np.zeros(len(transiciones), dtype=bool)
+    if len(transiciones) > cantidad:
+        elegibles[cantidad:] = np.logical_and.reduce([
+            transiciones[offset:len(transiciones) - cantidad + offset]
+            for offset in range(1, cantidad + 1)
+        ])
+    return elegibles
+
+
+def suavizar_transiciones(conteos, intensidad, previa):
+    totales = conteos.sum(axis=-1, keepdims=True)
+    probabilidades = np.broadcast_to(previa, conteos.shape).copy()
+    np.divide(
+        conteos + intensidad * previa, totales + intensidad,
+        out=probabilidades, where=totales > 0,
+    )
+    return probabilidades
 
 
 @dataclass(frozen=True)
@@ -114,10 +149,5 @@ def entrenar_markov(secuencia, intensidad=CONFIGURACION_MARKOV[0], previa=CONFIG
     if previa == "bayesiana":
         distribucion = (apariciones + 1) / (apariciones.sum() + 100)
 
-    totales = conteos.sum(axis=1, keepdims=True)
-    probabilidades = np.broadcast_to(distribucion, conteos.shape).copy()
-    np.divide(
-        conteos + intensidad * distribucion, totales + intensidad,
-        out=probabilidades, where=totales > 0,
-    )
+    probabilidades = suavizar_transiciones(conteos, intensidad, distribucion)
     return ModeloMarkov(conteos, probabilidades, apariciones, distribucion, secuencia.exclusiones)
