@@ -307,6 +307,38 @@ prospectivo con una ventana y umbral fijados de antemano. Una futura
 réplica permitiría probar una frecuencia móvil de decenas suavizada
 hacia la uniforme, con log loss y Brier como criterios principales.
 
+## Predicciones prospectivas
+
+**Prospectivo** muestra los pronósticos registrados antes del sorteo y su
+resultado oficial. Los resultados de **Backtesting** son simulaciones y se
+guardan por su cuenta. La página prospectiva es de solo lectura.
+
+El experimento inicial `nuevos-tiempos-rapidas-v1` congela las ocho
+estrategias rápidas. Markov usa previa uniforme con intensidad 300, la
+frecuencia exponencial usa semivida 250 y las frecuencias móviles usan
+100, 250, 500 y 1.000 resultados. Los modelos de frecuencia usan un
+pseudoconteo por número. Todas las estrategias ven el mismo corte.
+El ranking ordena por probabilidad descendente y desempata por número
+ascendente. Cualquier versión futura del protocolo requiere otro
+identificador de experimento y una definición propia.
+
+### Piloto supervisado
+
+La instalación requiere PostgreSQL 17 o posterior, la migración 06 y servicios
+libpq separados. El [procedimiento de instalación, operación y recuperación](docs/piloto-prospectivo.md)
+incluye los comandos y los controles que deben revisarse antes de habilitar escrituras.
+
+El piloto compara la programación de las dos páginas oficiales de JPS con el último
+resultado sincronizado. Conserva las respuestas en `data/audit/jps/web/` y repite
+la verificación antes de generar. El margen del experimento es de 15 minutos.
+Una segunda conexión reproduce los cálculos y deja constancia de que pudo leer el
+lote ya confirmado. Solo las evaluaciones vigentes de lotes acreditados puntúan.
+Las cancelaciones y rectificaciones requieren evidencia y se conservan como eventos.
+
+La CLI prospectiva usa solo lectura por defecto. Las consultas web pueden crear
+archivos de auditoría incluso en simulación. El dashboard distingue instalación
+pendiente, calendario sin verificar, confirmaciones y resultados.
+
 ## Sincronizar con la JPS
 
 La CLI consulta el historial oficial de Nuevos Tiempos con GET. Las fechas son
@@ -411,7 +443,7 @@ python -m pytest -q
 ```
 
 Las respuestas de la JPS se simulan. Para incluir las pruebas de integración,
-ten `initdb` y `pg_ctl` disponibles y ejecuta la suite como usuario sin
+ten `initdb`, `pg_ctl` y `psql` de PostgreSQL 17 o posterior disponibles y ejecuta la suite como usuario sin
 privilegios de root. Las pruebas levantan un PostgreSQL temporal con un socket
 privado y crean sus propios esquemas de prueba.
 

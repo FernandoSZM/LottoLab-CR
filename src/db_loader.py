@@ -25,7 +25,13 @@ class DatabaseConfigError(ValueError):
     """La configuración de PostgreSQL está incompleta."""
 
 
-def connect_db():
+def connect_db(*, service=None):
+    # Un servicio libpq aislado evita compartir las credenciales del propietario.
+    if service or os.getenv("LOTTO_DB_SERVICE"):
+        return psycopg.connect(service=service or os.environ["LOTTO_DB_SERVICE"], connect_timeout=5,
+                               options="-c search_path=pg_catalog,public,pg_temp -c transaction_timeout=60s "
+                                       "-c idle_in_transaction_session_timeout=15s -c lock_timeout=5s "
+                                       "-c statement_timeout=30s")
     load_dotenv(BASE_DIR / ".env")
     settings = {
         "host": os.getenv("DB_HOST"),
@@ -90,7 +96,12 @@ def draw_ids_around_range(conn, start, end):
 def lock_draws_for_sync(conn):
     conn.execute("SET LOCAL lock_timeout = '5s'")
     # Mantiene estable la comparación frente a otras sincronizaciones y al cargador CSV.
-    conn.execute("LOCK TABLE draws IN SHARE ROW EXCLUSIVE MODE")
+    if conn.execute("""
+        SELECT has_function_privilege(to_regprocedure('public.prospective_sync_lock()'), 'EXECUTE')
+    """).fetchone()[0]:
+        conn.execute("SELECT public.prospective_sync_lock()")
+    else:
+        conn.execute("LOCK TABLE public.draws IN SHARE ROW EXCLUSIVE MODE")
 
 
 def write_synced_draws(conn, new_draws, enrichments):

@@ -38,3 +38,10 @@ Thumbs.db
 *.swp
 *.swo
 *~
+
+# 9. Configuración local y credenciales adicionales
+.vscode/
+.pgpass
+.pg_service.conf
+*.dump
+*.backup

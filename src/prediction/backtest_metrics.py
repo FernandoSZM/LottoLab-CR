@@ -36,7 +36,7 @@ def detallar_predicciones(probabilidades, ganadores):
     return pd.DataFrame(detalle)
 
 
-def _intervalo_wilson(aciertos, total):
+def intervalo_wilson(aciertos, total):
     """IC binomial descriptivo para aciertos binarios con desempate determinista."""
     tasa = aciertos / total
     z = 1.959963984540054
@@ -67,7 +67,7 @@ def resumir_backtesting(historial, *, por=()):
         for k in TOPS:
             aciertos = grupo[f"acierto_top_{k}"].to_numpy(dtype=bool)
             total = int(aciertos.sum())
-            inferior, superior = _intervalo_wilson(total, n)
+            inferior, superior = intervalo_wilson(total, n)
             fila.update({
                 f"aciertos_top_{k}": total, f"fallos_top_{k}": n - total,
                 f"tasa_top_{k}": total / n, f"ic95_inf_top_{k}": inferior, f"ic95_sup_top_{k}": superior,

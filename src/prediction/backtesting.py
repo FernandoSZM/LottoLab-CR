@@ -1,5 +1,4 @@
 import json
-from collections import deque
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timezone
@@ -15,28 +14,21 @@ from threadpoolctl import threadpool_limits
 from src.prediction.backtest_metrics import detallar_predicciones
 from src.prediction.configuration import PERFILES_BACKTESTING
 from src.prediction.features import crear_caracteristicas
-from src.prediction.markov import objetivos_con_predecesores, preparar_secuencia, suavizar_transiciones
+from src.prediction.frequencies import ESTRATEGIAS_RAPIDAS, RAPIDAS, Frecuencias, parametros_rapidos
+from src.prediction.markov import objetivos_con_predecesores, preparar_secuencia
 from src.prediction.ml_model import CARACTERISTICAS, entrenar_modelo_ml, obtener_probabilidades
 from src.prediction.rolling import modelo_ventana_movil
 from src.prediction.tree_model import crear_modelo_arboles, entrenar_modelo_arboles, obtener_probabilidades_arboles
 
 
-VENTANAS = {"movil-100": 100, "movil-250": 250, "movil-500": 500, "movil-1000": 1000}
 ESTRATEGIAS = {
-    "uniforme": "Uniforme",
-    "bayesiano": "Bayesiano acumulativo",
-    **{clave: f"Frecuencia móvil · {n}" for clave, n in VENTANAS.items()},
-    "exponencial": "Frecuencia exponencial",
-    "markov": "Markov adaptativo",
+    **ESTRATEGIAS_RAPIDAS,
     "logistica": "Regresión logística",
     "arboles": "Árboles potenciados",
 }
 COSTOSAS = ("logistica", "arboles")
-RAPIDAS = tuple(clave for clave in ESTRATEGIAS if clave not in COSTOSAS)
 TIPO_SIMULACION = "simulacion_retrospectiva"
-SEMIVIDA = 250
 MEZCLA_UNIFORME_ML = 0.001
-UNIFORME = np.full(100, 0.01)
 
 
 @dataclass(frozen=True)
@@ -59,64 +51,13 @@ class ResultadoBacktest:
 
 def parametros_estrategias(config):
     perfil = PERFILES_BACKTESTING[config.perfil]
-    opciones = {
-        "uniforme": {},
-        "bayesiano": {"alpha": 1},
-        **{clave: {"ventana": n, "alpha": 1} for clave, n in VENTANAS.items()},
-        "exponencial": {"semivida": SEMIVIDA, "alpha": 1},
-        "markov": {"intensidad": perfil.intensidad_markov, "previa": "uniforme"},
-    }
+    opciones = parametros_rapidos(perfil.intensidad_markov)
     periodicidad = {"cada": config.reentrenar_cada, "mezcla_uniforme": MEZCLA_UNIFORME_ML}
     opciones["logistica"] = {**periodicidad, "C": perfil.c_logistica}
     if "arboles" in config.estrategias:
         arboles = crear_modelo_arboles(early_stopping=False).named_steps["clasificador"]
         opciones["arboles"] = {**periodicidad, **arboles.get_params(deep=False)}
     return opciones
-
-
-class _Frecuencias:
-    def __init__(self, estrategias, intensidad_markov):
-        self.intensidad_markov = intensidad_markov
-        self.n = 0
-        self.conteos = np.zeros(100)
-        self.ventanas = {
-            VENTANAS[clave]: np.zeros(100) for clave in estrategias if clave in VENTANAS
-        }
-        self.recientes = deque(maxlen=max(self.ventanas, default=0))
-        self.ponderados = np.zeros(100)
-        self.quiere_exponencial = "exponencial" in estrategias
-        self.transiciones = np.zeros((100, 100)) if "markov" in estrategias else None
-        self.n_transiciones = 0
-
-    def incorporar(self, numero, anterior):
-        self.n += 1
-        self.conteos[numero] += 1
-        for ventana, conteos in self.ventanas.items():
-            if len(self.recientes) >= ventana:
-                conteos[self.recientes[-ventana]] -= 1
-            conteos[numero] += 1
-        self.recientes.append(numero)
-        if self.quiere_exponencial:
-            self.ponderados *= 2 ** (-1 / SEMIVIDA)
-            self.ponderados[numero] += 1
-        if self.transiciones is not None and anterior is not None:
-            self.transiciones[anterior, numero] += 1
-            self.n_transiciones += 1
-
-    def predecir(self, estrategia, anterior):
-        if estrategia == "uniforme":
-            return UNIFORME, 0
-        if estrategia == "markov":
-            fila = self.transiciones[anterior]
-            return suavizar_transiciones(fila, self.intensidad_markov, UNIFORME), self.n_transiciones
-        if estrategia in VENTANAS:
-            ventana = VENTANAS[estrategia]
-            conteos, n = self.ventanas[ventana], min(self.n, ventana)
-        elif estrategia == "exponencial":
-            conteos, n = self.ponderados, self.n
-        else:
-            conteos, n = self.conteos, self.n
-        return (conteos + 1) / (conteos.sum() + 100), n
 
 
 class _ModelosCostosos:
@@ -187,7 +128,7 @@ def simular_backtesting(historial, config=ConfiguracionBacktest(), *, progreso=N
     lag = 3 if costosas else int("markov" in estrategias)
     continuos = objetivos_con_predecesores(secuencia, lag)
     opciones = parametros_estrategias(config)
-    simples = _Frecuencias(estrategias, opciones["markov"]["intensidad"])
+    simples = Frecuencias(estrategias, opciones["markov"]["intensidad"])
     ml = (
         _ModelosCostosos(costosas, secuencia, config.reentrenar_cada, opciones["logistica"]["C"])
         if costosas else None

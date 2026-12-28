@@ -396,6 +396,13 @@ backtesting_page = st.Page(
     url_path="backtesting",
 )
 
+prospectivo_page = st.Page(
+    "pages/6_Prospectivo.py",
+    title="Prospectivo",
+    icon=":material/event_available:",
+    url_path="prospectivo",
+)
+
 calidad_page = st.Page(
     "pages/2_Calidad_de_Datos.py",
     title="Calidad de datos",
@@ -410,6 +417,7 @@ pagina_actual = st.navigation(
         transiciones_page,
         laboratorio_page,
         backtesting_page,
+        prospectivo_page,
         calidad_page,
     ],
     position="top",
