@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import pandas as pd
 
+from src.runtime import exigir_local
 from src.prediction.backtest_metrics import resumir_backtesting
 from src.prediction.backtesting import ResultadoBacktest, TIPO_SIMULACION
 
@@ -14,6 +15,7 @@ COLUMNAS_PROBABILIDAD = [f"p_{n:02d}" for n in range(100)]
 
 
 def guardar_backtesting(resultado, directorio=DIRECTORIO_BACKTESTING):
+    exigir_local()
     directorio = Path(directorio)
     directorio.mkdir(parents=True, exist_ok=True)
     destino = directorio / resultado.metadatos["ejecucion"]

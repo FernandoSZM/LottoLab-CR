@@ -1,4 +1,3 @@
-
 import os
 from dataclasses import asdict
 from pathlib import Path
@@ -10,8 +9,10 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 if __package__:
+    from .runtime import exigir_local
     from .data_validator import MAIN_FIELDS, METADATA_FIELDS
 else:
+    from runtime import exigir_local
     from data_validator import MAIN_FIELDS, METADATA_FIELDS
 
 
@@ -27,6 +28,7 @@ class DatabaseConfigError(ValueError):
 
 def connect_db(*, service=None):
     # Un servicio libpq aislado evita compartir las credenciales del propietario.
+    exigir_local()
     if service or os.getenv("LOTTO_DB_SERVICE"):
         return psycopg.connect(service=service or os.environ["LOTTO_DB_SERVICE"], connect_timeout=5,
                                options="-c search_path=pg_catalog,public,pg_temp -c transaction_timeout=60s "
@@ -94,6 +96,7 @@ def draw_ids_around_range(conn, start, end):
 
 
 def lock_draws_for_sync(conn):
+    exigir_local()
     conn.execute("SET LOCAL lock_timeout = '5s'")
     # Mantiene estable la comparación frente a otras sincronizaciones y al cargador CSV.
     if conn.execute("""
@@ -105,6 +108,7 @@ def lock_draws_for_sync(conn):
 
 
 def write_synced_draws(conn, new_draws, enrichments):
+    exigir_local()
     with conn.cursor() as cursor:
         if new_draws:
             fields = ("draw_id", *MAIN_FIELDS, "description", *METADATA_FIELDS)
@@ -133,6 +137,7 @@ def write_synced_draws(conn, new_draws, enrichments):
 
 
 def cargar_datos():
+    exigir_local()
     print("\n=== LOTTOLAB CR - DATABASE LOADER ===\n")
 
     df = pd.read_csv(

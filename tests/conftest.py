@@ -38,3 +38,20 @@ def postgres_temporal():
         finally:
             if (data / "postmaster.pid").exists():
                 run(*pg_ctl, "-m", "fast", "-w", "stop")
+
+
+@pytest.fixture(autouse=True)
+def entorno_de_pruebas(monkeypatch):
+    # Las pruebas operativas existentes usan clientes simulados o el clúster aislado.
+    import requests
+    from src import jps_client
+    from src.prospective import calendar
+    control = jps_client.ControlJPS()
+    monkeypatch.setattr(jps_client, "acceso", control)
+    monkeypatch.setattr(calendar, "acceso", control)
+    def sin_red(*args, **kwargs):
+        pytest.fail("Solicitud externa no simulada")
+    monkeypatch.setattr(requests.sessions.Session, "send", sin_red)
+    monkeypatch.setenv("LOTTO_MODE", "local")
+    for key in ("LOTTO_MANUAL_SERVICE", "LOTTO_JPS_RPM", "LOTTO_LOCAL_MANUAL", "LOTTO_PUBLIC_SOURCE", "LOTTO_JPS_AUTHORIZED", "LOTTO_REFRESH_SECONDS", "LOTTO_SNAPSHOT"):
+        monkeypatch.delenv(key, raising=False)

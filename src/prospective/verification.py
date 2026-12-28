@@ -15,7 +15,7 @@ ARCHIVOS = (
     "src/prospective/calendar.py", "src/prospective/engine.py", "src/prospective/service.py",
     "src/prospective/verification.py", "src/prospective/transaction.py", "src/prospective/reviews.py", "src/data_validator.py",
     "src/prediction/frequencies.py", "src/prediction/markov.py", "src/prediction/configuration.py",
-    "src/prediction/dataset.py", "src/prediction/backtest_metrics.py", "src/db_loader.py",
+    "src/prediction/dataset.py", "src/prediction/backtest_metrics.py", "src/db_loader.py", "src/runtime.py", "src/jps_client.py",
     "scripts/predicciones_prospectivas.py", "sql/07_prospective_predictions.sql", "requirements.txt",
 )
 

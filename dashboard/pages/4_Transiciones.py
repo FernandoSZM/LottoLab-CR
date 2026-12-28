@@ -2,7 +2,7 @@ import numpy as np
 import plotly.graph_objects as go
 import streamlit as st
 
-from services.database import cargar_sorteos
+from dashboard.services import database
 from src.prediction.markov import CONFIGURACION_MARKOV, NUMEROS, entrenar_markov, preparar_secuencia
 
 
@@ -66,60 +66,64 @@ def graficar_matriz(modelo, mostrar_probabilidades):
     return figura
 
 
-st.set_page_config(page_title="Transiciones | LottoLab CR", layout="wide")
-st.title("Transiciones")
-st.caption("Explora qué números salieron antes y después de cada resultado histórico.")
+def mostrar():
+    st.title("Transiciones")
+    st.caption("Explora qué números salieron antes y después de cada resultado histórico.")
 
-try:
-    historial = cargar_sorteos()
-except Exception:
-    st.error("No se pudo cargar el historial de sorteos.")
-    st.stop()
+    try:
+        historial = database.cargar_sorteos()
+    except Exception:
+        st.error("No se pudo cargar el historial de sorteos.")
+        st.stop()
 
-if historial.empty:
-    st.info("El explorador necesita resultados históricos.")
-    st.stop()
+    if historial.empty:
+        st.info("El explorador necesita resultados históricos.")
+        st.stop()
 
-modelo = cargar_matriz(historial)
-numero = st.selectbox("Número", NUMEROS, width=180)
-indice = int(numero)
-salidas = modelo.conteos[indice, :]
-entradas = modelo.conteos[:, indice]
-total_salidas = int(salidas.sum())
-total_entradas = int(entradas.sum())
+    modelo = cargar_matriz(historial)
+    numero = st.selectbox("Número", NUMEROS, width=180)
+    indice = int(numero)
+    salidas = modelo.conteos[indice, :]
+    entradas = modelo.conteos[:, indice]
+    total_salidas = int(salidas.sum())
+    total_entradas = int(entradas.sum())
 
-apariciones, posteriores, anteriores = st.columns(3)
-apariciones.metric("Apariciones", int(modelo.apariciones[indice]))
-posteriores.metric("Transiciones válidas desde el número", total_salidas)
-anteriores.metric("Transiciones válidas hacia el número", total_entradas)
+    apariciones, posteriores, anteriores = st.columns(3)
+    apariciones.metric("Apariciones", int(modelo.apariciones[indice]))
+    posteriores.metric("Transiciones válidas desde el número", total_salidas)
+    anteriores.metric("Transiciones válidas hacia el número", total_entradas)
 
-despues, antes = st.columns(2)
-for columna, titulo, conteos, total, color in (
-    (despues, f"Después de {numero}", salidas, total_salidas, "#0f766e"),
-    (antes, f"Antes de {numero}", entradas, total_entradas, "#356783"),
-):
-    with columna:
-        st.subheader(titulo)
-        if not total:
-            st.info("Sin transiciones válidas en esta dirección.")
-        else:
-            st.caption(f"Frecuencias observadas sobre {total} transiciones válidas.")
-            if total < UMBRAL_MUESTRA:
-                st.info(f"Muestra reducida de menos de {UMBRAL_MUESTRA} transiciones.")
-            st.plotly_chart(graficar_ranking(conteos, total, color), width="stretch")
+    despues, antes = st.columns(2)
+    for columna, titulo, conteos, total, color in (
+        (despues, f"Después de {numero}", salidas, total_salidas, "#0f766e"),
+        (antes, f"Antes de {numero}", entradas, total_entradas, "#356783"),
+    ):
+        with columna:
+            st.subheader(titulo)
+            if not total:
+                st.info("Sin transiciones válidas en esta dirección.")
+            else:
+                st.caption(f"Frecuencias observadas sobre {total} transiciones válidas.")
+                if total < UMBRAL_MUESTRA:
+                    st.info(f"Muestra reducida de menos de {UMBRAL_MUESTRA} transiciones.")
+                st.plotly_chart(graficar_ranking(conteos, total, color), width="stretch")
 
-st.subheader("Matriz de transiciones")
-st.caption(f"{modelo.muestra:,} transiciones válidas en el historial. Cada fila parte de un número de origen.")
-vista = st.radio("Vista de la matriz", ("Conteos", "Probabilidades suavizadas"), horizontal=True)
-mostrar_probabilidades = vista == "Probabilidades suavizadas"
-if mostrar_probabilidades:
-    intensidad, previa = CONFIGURACION_MARKOV
-    st.caption(f"Cada fila suma 100 %. Previa {previa} con intensidad {intensidad}.")
-st.plotly_chart(graficar_matriz(modelo, mostrar_probabilidades), width="stretch")
+    st.subheader("Matriz de transiciones")
+    st.caption(f"{modelo.muestra:,} transiciones válidas en el historial. Cada fila parte de un número de origen.")
+    vista = st.radio("Vista de la matriz", ("Conteos", "Probabilidades suavizadas"), horizontal=True)
+    mostrar_probabilidades = vista == "Probabilidades suavizadas"
+    if mostrar_probabilidades:
+        intensidad, previa = CONFIGURACION_MARKOV
+        st.caption(f"Cada fila suma 100 %. Previa {previa} con intensidad {intensidad}.")
+    st.plotly_chart(graficar_matriz(modelo, mostrar_probabilidades), width="stretch")
 
-with st.expander("Transiciones excluidas"):
-    st.write(
-        f"Huecos de identificadores · {modelo.exclusiones['huecos']}  \n"
-        f"Cronología ambigua · {modelo.exclusiones['cronologia_ambigua']}  \n"
-        f"Datos inválidos · {modelo.exclusiones['datos_invalidos']}"
-    )
+    with st.expander("Transiciones excluidas"):
+        st.write(
+            f"Huecos de identificadores · {modelo.exclusiones['huecos']}  \n"
+            f"Cronología ambigua · {modelo.exclusiones['cronologia_ambigua']}  \n"
+            f"Datos inválidos · {modelo.exclusiones['datos_invalidos']}"
+        )
+
+
+if __name__ == "__main__":
+    mostrar()

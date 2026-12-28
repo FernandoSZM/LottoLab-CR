@@ -2,7 +2,8 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from services.database import cargar_sorteos
+from dashboard.services import database
+from src.runtime import modo, exigir_local
 from src.prediction.backtest_metrics import TOPS, resumir_backtesting, series_rendimiento
 from src.prediction.backtest_storage import (
     COLUMNAS_PROBABILIDAD, DIRECTORIO_BACKTESTING, cargar_backtesting, guardar_backtesting,
@@ -139,94 +140,110 @@ def mostrar_historial(historial, probabilidades, ejecucion):
     )
 
 
-st.set_page_config(page_title="Backtesting | LottoLab CR", layout="wide")
-st.title("Backtesting")
-st.caption("Simula predicciones a un paso sobre sorteos históricos. Experimento retrospectivo.")
+def mostrar():
+    st.title("Backtesting")
+    st.caption("Simula predicciones a un paso sobre sorteos históricos. Experimento retrospectivo.")
 
-nueva, guardada = st.tabs(["Nueva simulación", "Ejecuciones guardadas"])
-with nueva:
-    with st.form("configuracion_backtesting"):
-        elegidas = st.multiselect(
-            "Estrategias", list(ESTRATEGIAS), default=list(RAPIDAS), format_func=ESTRATEGIAS.get,
-            help="La referencia uniforme se incluye en todas las comparaciones.",
-        )
-        c1, c2, c3, c4 = st.columns(4)
-        inicio = c1.number_input("Sorteos de entrenamiento inicial", min_value=0, value=500)
-        frecuencia = c2.number_input("Reentrenar ML cada", min_value=1, value=100,
-                                    help="Sorteos observados entre ajustes de logística y árboles.")
-        desde = c3.date_input("Evaluar desde", value=None)
-        hasta = c4.date_input("Evaluar hasta", value=None)
-        perfil = st.selectbox("Perfil de parámetros", list(PERFILES_BACKTESTING), format_func={
-            "predictor": "Predictor (Markov 300, logística C=0,00001)",
-            "historico": "Walk-forward original (Markov 100, logística C=0,01)",
-        }.get)
-        st.caption("Los modelos costosos pueden tardar varios minutos en recorridos largos.")
-        ejecutar = st.form_submit_button("Ejecutar simulación", type="primary")
-    if ejecutar:
-        barra = st.progress(0.0, text="Procesando sorteos en orden cronológico…")
-        try:
-            resultado = simular_backtesting(
-                cargar_sorteos(), ConfiguracionBacktest(tuple(elegidas), inicio, frecuencia, desde, hasta, perfil),
-                progreso=barra.progress,
+    if modo() == "demo":
+        serie, _ = database.simulacion()
+        if serie:
+            st.subheader("Informe precalculado · Markov · Top 5")
+            st.caption("Perfil del predictor · 500 sorteos iniciales · Desempate por número ascendente")
+            tabla = pd.DataFrame(serie, columns=["Mes", "Evaluadas", "Aciertos"])
+            tabla["Fallos"] = tabla.Evaluadas - tabla.Aciertos
+            tabla["Tasa"] = tabla.Aciertos / tabla.Evaluadas
+            st.dataframe(tabla, hide_index=True, column_config={"Tasa": st.column_config.NumberColumn(format="percent")})
+        else:
+            st.info("Sin objetivos evaluables para este corte.")
+        return
+
+    exigir_local()
+    nueva, guardada = st.tabs(["Nueva simulación", "Ejecuciones guardadas"])
+    with nueva:
+        with st.form("configuracion_backtesting"):
+            elegidas = st.multiselect(
+                "Estrategias", list(ESTRATEGIAS), default=list(RAPIDAS), format_func=ESTRATEGIAS.get,
+                help="La referencia uniforme se incluye en todas las comparaciones.",
             )
-            st.session_state["backtesting_actual"] = resultado
-            guardar_backtesting(resultado)
-        except (ValueError, OSError) as error:
-            st.error(str(error))
-        except Exception:
-            st.error("La simulación no pudo completarse.")
-        finally:
-            barra.empty()
-
-with guardada:
-    ejecuciones = sorted(
-        (ruta for ruta in DIRECTORIO_BACKTESTING.glob("*/metadatos.json")),
-        key=lambda ruta: ruta.stat().st_mtime_ns, reverse=True,
-    )
-    if ejecuciones:
-        elegida = st.selectbox("Ejecución", [ruta.parent.name for ruta in ejecuciones])
-        if st.button("Abrir ejecución"):
+            c1, c2, c3, c4 = st.columns(4)
+            inicio = c1.number_input("Sorteos de entrenamiento inicial", min_value=0, value=500)
+            frecuencia = c2.number_input("Reentrenar ML cada", min_value=1, value=100,
+                                        help="Sorteos observados entre ajustes de logística y árboles.")
+            desde = c3.date_input("Evaluar desde", value=None)
+            hasta = c4.date_input("Evaluar hasta", value=None)
+            perfil = st.selectbox("Perfil de parámetros", list(PERFILES_BACKTESTING), format_func={
+                "predictor": "Predictor (Markov 300, logística C=0,00001)",
+                "historico": "Walk-forward original (Markov 100, logística C=0,01)",
+            }.get)
+            st.caption("Los modelos costosos pueden tardar varios minutos en recorridos largos.")
+            ejecutar = st.form_submit_button("Ejecutar simulación", type="primary")
+        if ejecutar:
+            barra = st.progress(0.0, text="Procesando sorteos en orden cronológico…")
             try:
-                st.session_state["backtesting_actual"] = cargar_backtesting(DIRECTORIO_BACKTESTING / elegida)
-            except (KeyError, ValueError, OSError):
-                st.error("No se pudo leer la ejecución seleccionada.")
-    else:
-        st.caption("Las simulaciones guardadas en este equipo aparecerán aquí.")
+                resultado = simular_backtesting(
+                    database.cargar_sorteos(), ConfiguracionBacktest(tuple(elegidas), inicio, frecuencia, desde, hasta, perfil),
+                    progreso=barra.progress,
+                )
+                st.session_state["backtesting_actual"] = resultado
+                guardar_backtesting(resultado)
+            except Exception:
+                st.error("La simulación no pudo completarse.")
+            finally:
+                barra.empty()
 
-actual = st.session_state.get("backtesting_actual")
-if actual is None:
-    st.stop()
+    with guardada:
+        ejecuciones = sorted(
+            (ruta for ruta in DIRECTORIO_BACKTESTING.glob("*/metadatos.json")),
+            key=lambda ruta: ruta.stat().st_mtime_ns, reverse=True,
+        )
+        if ejecuciones:
+            elegida = st.selectbox("Ejecución", [ruta.parent.name for ruta in ejecuciones])
+            if st.button("Abrir ejecución"):
+                try:
+                    st.session_state["backtesting_actual"] = cargar_backtesting(DIRECTORIO_BACKTESTING / elegida)
+                except (KeyError, ValueError, OSError):
+                    st.error("No se pudo leer la ejecución seleccionada.")
+        else:
+            st.caption("Las simulaciones guardadas en este equipo aparecerán aquí.")
 
-ejecucion = actual.metadatos["ejecucion"]
-historial = actual.historial
-st.divider()
-perfil = actual.metadatos.get("configuracion", {}).get("perfil", "histórico archivado")
-st.caption(f"Ejecución {ejecucion[:8]} · Perfil {perfil} · "
-           f"{actual.metadatos['segundos_simulacion']:.2f} s de simulación")
-with st.expander(f"Exclusiones del período · {len(actual.exclusiones):,}"):
-    if actual.exclusiones.empty:
-        st.caption("Todos los sorteos del período fueron evaluables.")
-    else:
-        st.dataframe(actual.exclusiones.groupby("motivo").size().rename("Sorteos"), width="stretch")
-if historial.empty:
-    st.warning("El período seleccionado carece de objetivos evaluables.")
-    st.stop()
+    actual = st.session_state.get("backtesting_actual")
+    if actual is None:
+        st.stop()
 
-top = st.radio("Ranking para comparación y gráficos", TOPS, index=2, format_func=lambda n: f"Top {n}",
-               horizontal=True)
-resumen, por_anio, por_horario = resumenes(ejecucion, historial)
-comparacion, rendimiento, predicciones = st.tabs(["Comparación", "Rendimiento", "Historial"])
-with comparacion:
-    st.subheader("Aciertos y fallos")
-    st.caption(f"{resumen['predicciones'].iloc[0]:,} sorteos comunes por estrategia.")
-    tabla_resumen(resumen, top)
-    st.caption("Wilson al 95 % supone aciertos binarios independientes y de probabilidad constante. "
-               "Aplica a la tasa con desempate por número ascendente. La tasa con desempate aleatorio "
-               "reparte proporcionalmente las plazas del corte. K/100 es la probabilidad teórica.")
-    with st.expander("Resultados por año y horario"):
-        desglose = st.radio("Agrupar por", ("Año", "Horario"), horizontal=True)
-        tabla_resumen(por_anio if desglose == "Año" else por_horario, top, "anio" if desglose == "Año" else "horario")
-with rendimiento:
-    graficar_series(historial, top)
-with predicciones:
-    mostrar_historial(historial, actual.probabilidades, ejecucion)
+    ejecucion = actual.metadatos["ejecucion"]
+    historial = actual.historial
+    st.divider()
+    perfil = actual.metadatos.get("configuracion", {}).get("perfil", "histórico archivado")
+    st.caption(f"Ejecución {ejecucion[:8]} · Perfil {perfil} · "
+               f"{actual.metadatos['segundos_simulacion']:.2f} s de simulación")
+    with st.expander(f"Exclusiones del período · {len(actual.exclusiones):,}"):
+        if actual.exclusiones.empty:
+            st.caption("Todos los sorteos del período fueron evaluables.")
+        else:
+            st.dataframe(actual.exclusiones.groupby("motivo").size().rename("Sorteos"), width="stretch")
+    if historial.empty:
+        st.warning("El período seleccionado carece de objetivos evaluables.")
+        st.stop()
+
+    top = st.radio("Ranking para comparación y gráficos", TOPS, index=2, format_func=lambda n: f"Top {n}",
+                   horizontal=True)
+    resumen, por_anio, por_horario = resumenes(ejecucion, historial)
+    comparacion, rendimiento, predicciones = st.tabs(["Comparación", "Rendimiento", "Historial"])
+    with comparacion:
+        st.subheader("Aciertos y fallos")
+        st.caption(f"{resumen['predicciones'].iloc[0]:,} sorteos comunes por estrategia.")
+        tabla_resumen(resumen, top)
+        st.caption("Wilson al 95 % supone aciertos binarios independientes y de probabilidad constante. "
+                   "Aplica a la tasa con desempate por número ascendente. La tasa con desempate aleatorio "
+                   "reparte proporcionalmente las plazas del corte. K/100 es la probabilidad teórica.")
+        with st.expander("Resultados por año y horario"):
+            desglose = st.radio("Agrupar por", ("Año", "Horario"), horizontal=True)
+            tabla_resumen(por_anio if desglose == "Año" else por_horario, top, "anio" if desglose == "Año" else "horario")
+    with rendimiento:
+        graficar_series(historial, top)
+    with predicciones:
+        mostrar_historial(historial, actual.probabilidades, ejecucion)
+
+
+if __name__ == "__main__":
+    mostrar()

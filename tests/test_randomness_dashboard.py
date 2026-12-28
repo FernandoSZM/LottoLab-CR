@@ -18,7 +18,7 @@ def test_laboratorio_abre_una_corrida_local_y_muestra_graficos(monkeypatch, tmp_
     monkeypatch.setattr(randomness, "DIRECTORIO_AZAR", tmp_path)
     ruta = Path(__file__).resolve().parents[1] / "dashboard" / "pages" / "3_Laboratorio.py"
     app = AppTest.from_file(str(ruta)).run()
-    app.get("button_group")[0].set_value("Patrones del historial").run()
+    app.selectbox[0].select("Análisis de aleatoriedad").run()
     assert not app.exception
     assert "p Holm" in app.dataframe[0].value
     assert app.get("download_button")

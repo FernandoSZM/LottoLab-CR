@@ -167,6 +167,7 @@ def test_reproduccion_independiente_rechaza_alteraciones(cambio):
 
 def test_cliente_bloquea_red_y_archiva_respuesta_invalida(monkeypatch, tmp_path):
     from unittest.mock import MagicMock
+    monkeypatch.setattr("src.jps_client.jps_autorizada", lambda: True)
     sesion = MagicMock()
     monkeypatch.setattr(calendar.requests, "Session", lambda: sesion)
     get = sesion.__enter__.return_value.get

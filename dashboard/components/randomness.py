@@ -149,11 +149,15 @@ def _tiempo(resultado):
 
 
 def mostrar_azar():
+    from src.runtime import modo
+    if modo() == "demo":
+        st.info("Sin informe público de aleatoriedad. Los análisis locales permanecen privados.")
+        return
     st.caption("Explora el orden, la distribución y la estabilidad de los ganadores en el historial local.")
     ejecuciones = sorted(DIRECTORIO_AZAR.glob("*/metadatos.json"), key=lambda p: p.stat().st_mtime_ns, reverse=True)
     if not ejecuciones:
         st.info("Genera un informe a partir del CSV y de la auditoría local para explorar sus resultados.")
-        st.code("python -m scripts.analizar_azar --auditoria-jps data/audit/jps", language="bash")
+        st.code("python -m scripts.analizar_azar", language="bash")
         return
     seleccion = st.selectbox("Ejecución", ejecuciones,
                              format_func=lambda p: f"{pd.Timestamp(p.stat().st_mtime, unit='s', tz='UTC').tz_convert('America/Costa_Rica'):%Y-%m-%d %H:%M} · {p.parent.name[:8]}")

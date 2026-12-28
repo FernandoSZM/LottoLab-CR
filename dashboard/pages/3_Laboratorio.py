@@ -1,3 +1,4 @@
+from importlib import import_module
 from pathlib import Path
 
 import pandas as pd
@@ -5,6 +6,8 @@ import plotly.express as px
 import streamlit as st
 
 from dashboard.components.randomness import mostrar_azar
+from dashboard.components.predictor import mostrar_predictor
+from src.runtime import modo, fuente_publica
 
 
 RESULTADOS = Path(__file__).resolve().parents[2] / "results"
@@ -24,8 +27,10 @@ def cargar_comparacion(ruta, fecha_modificacion):
 def mostrar_comparacion():
     st.caption("Compara el desempeño histórico de cada modelo frente a la referencia uniforme.")
 
+    if modo() == "demo":
+        st.info("Informe histórico archivado e independiente de la muestra de Inicio. No mide resultados prospectivos.")
     disponibles = {nombre: ruta for nombre, ruta in INFORMES.items() if ruta.is_file()}
-    if "Comparación con Markov" not in disponibles:
+    if modo() == "local" and "Comparación con Markov" not in disponibles:
         st.info("Para ver el informe con Markov, genera la comparación con un historial local.")
         st.code(
             "python -m scripts.generar_comparacion --csv data/processed/nuevos_tiempos.csv "
@@ -33,6 +38,7 @@ def mostrar_comparacion():
             language="bash",
         )
     if not disponibles:
+        st.info("No hay informes de comparación disponibles.")
         st.stop()
 
     controles = st.columns(2)
@@ -117,11 +123,23 @@ def mostrar_comparacion():
                  "En la referencia uniforme todos los cortes están empatados.")
         st.write("Una ventaja predictiva requiere evidencia fuera de muestra y replicación temporal.")
 
-st.set_page_config(page_title="Laboratorio | LottoLab CR", layout="wide")
+
+HERRAMIENTAS = {
+    "Comparación de modelos": mostrar_comparacion,
+    "Predictor experimental": mostrar_predictor,
+    "Estadística descriptiva": "1_Analisis_Estadistico",
+    "Cadenas de Markov": "4_Transiciones",
+    "Análisis de aleatoriedad": mostrar_azar,
+    "Backtesting": "5_Backtesting",
+    "Auditoría prospectiva": "6_Prospectivo",
+    "Calidad de datos": "2_Calidad_de_Datos",
+}
+
+if fuente_publica() in ("synthetic", "snapshot"):
+    del HERRAMIENTAS["Comparación de modelos"]
 st.title("Laboratorio")
-vista = st.segmented_control("Sección", ("Comparación de modelos", "Patrones del historial"),
-                            default="Comparación de modelos", selection_mode="single")
-if vista == "Patrones del historial":
-    mostrar_azar()
-else:
-    mostrar_comparacion()
+vista = st.selectbox("Herramienta", list(HERRAMIENTAS))
+herramienta = HERRAMIENTAS[vista]
+if isinstance(herramienta, str):
+    herramienta = import_module(f"dashboard.pages.{herramienta}").mostrar
+herramienta()

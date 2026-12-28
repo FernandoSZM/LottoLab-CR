@@ -1,4 +1,9 @@
 
+if __package__:
+    from .runtime import exigir_local
+else:
+    from runtime import exigir_local
+
 from pathlib import Path
 from datetime import datetime
 import re
@@ -23,6 +28,7 @@ PATRON = re.compile(
 
 
 def extraer_resultados():
+    exigir_local()
     registros = []
     lineas_no_reconocidas = []
 

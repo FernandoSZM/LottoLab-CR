@@ -3,13 +3,15 @@ from pathlib import Path
 from time import perf_counter
 
 from scripts.generar_comparacion import cargar_historial_local
+from src.runtime import exigir_local
 from src.analysis.randomness import ConfiguracionAzar, analizar_azar
 from src.analysis.randomness_storage import DIRECTORIO_AZAR, guardar_azar, resumir_azar
 
 
 def main():
+    exigir_local()
     parser = argparse.ArgumentParser(description="Investiga patrones retrospectivos con archivos locales.")
-    parser.add_argument("--csv", type=Path, default=Path("data/processed/nuevos_tiempos.csv"))
+    parser.add_argument("--csv", type=Path, help="Archivo histórico explícito. Por defecto se consulta PostgreSQL.")
     parser.add_argument("--auditoria-jps", type=Path, help="JSON locales previamente archivados.")
     parser.add_argument("--permutaciones", type=int, default=1999)
     parser.add_argument("--semilla", type=int, default=20261202)
@@ -19,7 +21,13 @@ def main():
     args = parser.parse_args()
     try:
         inicio = perf_counter()
-        datos = cargar_historial_local(args.csv, args.auditoria_jps)
+        if args.csv:
+            datos = cargar_historial_local(args.csv, args.auditoria_jps)
+        else:
+            if args.auditoria_jps:
+                parser.error("--auditoria-jps requiere --csv para un análisis de archivo.")
+            from dashboard.services.database import cargar_sorteos
+            datos = cargar_sorteos()
         carga = perf_counter() - inicio
         config = ConfiguracionAzar(args.permutaciones, args.semilla, args.max_retardo, args.alpha)
         resultado = analizar_azar(datos, config)

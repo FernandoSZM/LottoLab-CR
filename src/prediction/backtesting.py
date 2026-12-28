@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 from threadpoolctl import threadpool_limits
 
+from src.runtime import exigir_local
 from src.prediction.backtest_metrics import detallar_predicciones
 from src.prediction.configuration import PERFILES_BACKTESTING
 from src.prediction.features import crear_caracteristicas
@@ -101,6 +102,7 @@ class _ModelosCostosos:
 
 def simular_backtesting(historial, config=ConfiguracionBacktest(), *, progreso=None):
     """Evalúa un prefijo creciente. El ganador de cada objetivo se incorpora al final del paso."""
+    exigir_local()
     inicio_reloj = perf_counter()
     inicio_utc = datetime.now(timezone.utc).isoformat()
     if config.inicio < 0 or config.reentrenar_cada < 1:

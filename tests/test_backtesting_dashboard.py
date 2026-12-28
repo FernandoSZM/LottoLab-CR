@@ -13,7 +13,7 @@ DASHBOARD = Path(__file__).resolve().parents[1] / "dashboard"
 
 def test_pagina_ejecuta_solo_al_enviar_y_conserva_historial_al_filtrar(monkeypatch, tmp_path):
     monkeypatch.syspath_prepend(str(DASHBOARD))
-    database = import_module("services.database")
+    database = import_module("dashboard.services.database")
     cargar = Mock(return_value=pd.DataFrame({
         "sorteo": range(1, 13), "fecha": pd.date_range("2025-01-01", periods=12),
         "hora": "12:55", "numero": ["00", "09"] * 6,

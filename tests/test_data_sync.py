@@ -243,6 +243,7 @@ def test_dry_run_archives_original_json_even_when_it_rejects_a_block(
         responses.append(response)
     session.get.side_effect = responses
     monkeypatch.setattr(data_sync.requests, "Session", lambda: session)
+    monkeypatch.setattr("src.jps_client.jps_autorizada", lambda: True)
     monkeypatch.setattr(data_sync, "AUDIT_DIR", tmp_path / "jps")
     monkeypatch.setattr(data_sync, "sleep", lambda _: None)
     connection = MagicMock()

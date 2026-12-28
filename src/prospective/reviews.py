@@ -3,6 +3,7 @@ import re
 
 from psycopg.rows import dict_row
 
+from src.runtime import exigir_local
 from src.prospective import calendar
 from src.prospective.engine import ErrorProspectivo
 from src.prospective.transaction import _iniciar
@@ -78,6 +79,7 @@ def evaluar_pendientes(conn, *, aplicar=False, experimento=None):
 def revisar(conn, *, lote_id, revision, estado, motivo, fuente, evidencia, ganador=None, jugado=None,
             aplicar=False, carpeta=calendar.ARCHIVO):
     """El operador coteja el documento, incluida cualquier rectificación explícita."""
+    exigir_local()
     if not calendar.FUENTE_OFICIAL.fullmatch(fuente) or len(motivo.strip()) < 8:
         raise ErrorProspectivo("Indique una fuente HTTPS oficial y un motivo detallado.")
     if estado not in ("cancelado", "discrepancia", "evaluado"):

@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pandas as pd
 
+from src.runtime import exigir_local
 from src.analysis.randomness import ResultadoAzar
 
 
@@ -58,6 +59,7 @@ def resumir_azar(resultado):
 
 
 def guardar_azar(resultado, directorio=DIRECTORIO_AZAR):
+    exigir_local()
     directorio = Path(directorio)
     directorio.mkdir(parents=True, exist_ok=True)
     destino = directorio / uuid4().hex

@@ -13,7 +13,7 @@ DASHBOARD = Path(__file__).resolve().parents[1] / "dashboard"
 
 def test_panel_prospectivo_con_estado_vacio_y_resultados(monkeypatch):
     monkeypatch.syspath_prepend(str(DASHBOARD))
-    database = import_module("services.database")
+    database = import_module("dashboard.services.database")
     monkeypatch.setattr(database, "connect_db", MagicMock())
     monkeypatch.setattr(service, "panel", lambda conn: ({}, [], []))
 

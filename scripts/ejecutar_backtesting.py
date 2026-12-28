@@ -4,6 +4,7 @@ from pathlib import Path
 from time import perf_counter
 
 from scripts.generar_comparacion import cargar_historial_local
+from src.runtime import exigir_local
 from src.prediction.backtest_metrics import resumir_backtesting
 from src.prediction.backtest_storage import DIRECTORIO_BACKTESTING, guardar_backtesting
 from src.prediction.backtesting import ConfiguracionBacktest, ESTRATEGIAS, RAPIDAS, simular_backtesting
@@ -11,8 +12,9 @@ from src.prediction.configuration import PERFILES_BACKTESTING
 
 
 def main():
+    exigir_local()
     parser = argparse.ArgumentParser(description="Ejecuta un backtesting retrospectivo con datos locales.")
-    parser.add_argument("--csv", type=Path, default=Path("data/processed/nuevos_tiempos.csv"))
+    parser.add_argument("--csv", type=Path, help="Archivo histórico explícito. Por defecto se consulta PostgreSQL.")
     parser.add_argument("--auditoria-jps", type=Path, help="Directorio de JSON de JPS ya archivados.")
     parser.add_argument("--estrategias", nargs="+", choices=ESTRATEGIAS, default=RAPIDAS)
     parser.add_argument("--inicio", type=int, default=500)
@@ -23,7 +25,13 @@ def main():
     parser.add_argument("--salida", type=Path, default=DIRECTORIO_BACKTESTING)
     args = parser.parse_args()
     try:
-        datos = cargar_historial_local(args.csv, args.auditoria_jps)
+        if args.csv:
+            datos = cargar_historial_local(args.csv, args.auditoria_jps)
+        else:
+            if args.auditoria_jps:
+                parser.error("--auditoria-jps requiere --csv para un análisis de archivo.")
+            from dashboard.services.database import cargar_sorteos
+            datos = cargar_sorteos()
         config = ConfiguracionBacktest(
             tuple(args.estrategias), args.inicio, args.reentrenar_cada, args.desde, args.hasta, args.perfil,
         )

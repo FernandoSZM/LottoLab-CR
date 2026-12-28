@@ -1,5 +1,9 @@
+from src.runtime import exigir_local
+
+
 def _iniciar(conn, *, aplicar=False):
     # Cada servicio recibe una conexión nueva y opera en la transacción del llamador.
+    exigir_local()
     if aplicar:
         conn.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         conn.execute("SET LOCAL transaction_timeout = '60s'")

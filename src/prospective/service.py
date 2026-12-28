@@ -5,6 +5,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from src.runtime import exigir_local
 from src.prediction.backtest_metrics import TOPS, intervalo_wilson
 from src.prediction.markov import COLUMNAS_SORTEO
 from src.prospective import calendar
@@ -183,6 +184,7 @@ def confirmar(conn, lote_id, *, aplicar=False):
 
 def generar_confirmado(conectar, verificar):
     """Ante acuse perdido, recuperar exclusivamente el UUID ya emitido."""
+    exigir_local()
     with conectar() as conn:
         salida = generar(conn, aplicar=True)
         lote = salida["batch_id"]
@@ -259,11 +261,13 @@ def rendimiento(conn, *, experimento=None):
     return _consultar_rendimiento(conn, experimento)
 
 
-def panel(conn, *, experimento=EXPERIMENTO, limite=80):
+def panel(conn, *, experimento=EXPERIMENTO, limite=80, solo_agenda=False):
     _iniciar(conn)
     if not tabla_disponible(conn):
         return None, [], []
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT * FROM public.prospective_schedule")
         agenda = cur.fetchone() or {}
+    if solo_agenda:
+        return agenda, [], []
     return agenda, _consultar_historial(conn, experimento=experimento, limite=limite), _consultar_rendimiento(conn, experimento)

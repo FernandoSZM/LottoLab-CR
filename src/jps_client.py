@@ -1,4 +1,13 @@
+if __package__:
+    from .runtime import exigir_local, jps_autorizada
+else:
+    from runtime import exigir_local, jps_autorizada
+
 import json
+import os
+from collections import deque
+from threading import Lock
+from time import monotonic
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
@@ -38,6 +47,43 @@ def _decode_json(response):
         raise JPSError("la respuesta no contiene JSON válido") from None
 
 
+class ControlJPS:
+    """Una cola por proceso para los tres recursos autorizados, sin reintentar bloqueos."""
+    def __init__(self):
+        self.lock = Lock()
+        self.inicios = deque()
+        self.suspendido = 0
+
+    def get(self, sesion, url, **kwargs):
+        if not jps_autorizada():
+            raise PermissionError("Consultas JPS deshabilitadas.")
+        if url not in (HISTORICAL_URL, "https://jps.go.cr/", "https://jps.go.cr/resultados/nuevos-tiempos-reventados"):
+            raise PermissionError("Destino no autorizado.")
+        with self.lock:
+            ahora = monotonic()
+            while self.inicios and self.inicios[0] <= ahora - 60:
+                self.inicios.popleft()
+            if ahora < self.suspendido:
+                raise JPSError("Consultas suspendidas por el proveedor.")
+            try:
+                limite = int(os.getenv("LOTTO_JPS_RPM", "20"))
+            except ValueError:
+                raise JPSError("Configuración de límite inválida.") from None
+            if not 1 <= limite <= 120 or len(self.inicios) >= limite:
+                raise JPSError("Límite de consultas alcanzado.")
+            self.inicios.append(ahora)
+            respuesta = sesion.get(url, **kwargs)
+            codigo = respuesta.status_code
+            espera = _retry_after(respuesta.headers.get("Retry-After")) if codigo != 200 else 0
+            if codigo in (401, 403, 429, 451) or espera:
+                self.suspendido = monotonic() + max(espera, 300)
+                raise JPSError(f"HTTP {codigo} · consultas suspendidas por restricción o Retry-After")
+            return respuesta
+
+
+acceso = ControlJPS()
+
+
 class JPSClient:
     def __init__(self, session, *, timeout=(5, 20), attempts=3, archive=None):
         if attempts < 1:
@@ -66,13 +112,19 @@ class JPSClient:
             raise JPSError(f"JPS del {start} al {end}: {error}.") from None
 
     def _get_response(self, url, *, params=None):
+        if not jps_autorizada():
+            raise PermissionError("Consultas JPS deshabilitadas.")
+        if url != HISTORICAL_URL:
+            raise PermissionError("Destino no autorizado.")
+        publico = self.archive is None
+        if not publico:
+            exigir_local()
         for attempt in range(self.attempts):
-            retry_after = 0.0
             try:
-                response = self.session.get(
+                response = acceso.get(self.session,
                     url,
                     params=params,
-                    headers={"Accept": "application/json"},
+                    headers={"Accept": "application/json", **({"Cache-Control": "no-cache"} if publico else {})},
                     timeout=self.timeout,
                     allow_redirects=False,
                 )
@@ -89,26 +141,7 @@ class JPSClient:
                 error = f"HTTP {status}"
                 if status not in TRANSIENT_STATUS:
                     raise JPSError(error)
-                retry_after = _retry_after(response.headers.get("Retry-After"))
 
             if attempt + 1 == self.attempts:
                 raise JPSError(f"{error} después de {self.attempts} intentos")
-            if retry_after > 60:
-                raise JPSError(f"{error}, Retry-After supera los 60 segundos")
-            sleep(max(min(2**attempt, 60), retry_after))
-
-
-def obtener_ultimo_resultado():
-    """Conserva la prueba de conexión con el endpoint de desarrollo."""
-    url = "https://dev.integration.jps.go.cr/api/App/nuevostiempos/last"
-    print(f"LottoLab CR - Prueba de conexión con JPS\nConsultando: {url}")
-    try:
-        with requests.Session() as session:
-            datos = _decode_json(JPSClient(session)._get_response(url))
-        print(json.dumps(datos, indent=4, ensure_ascii=False, default=str)[:4000])
-    except JPSError as error:
-        print(f"Error: {error}.")
-
-
-if __name__ == "__main__":
-    obtener_ultimo_resultado()
+            sleep(min(2**attempt, 60))

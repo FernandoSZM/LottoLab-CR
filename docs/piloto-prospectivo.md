@@ -6,6 +6,15 @@ desde 16907 y 1.000 sorteos finales inequívocos. Las fechas ambiguas anteriores
 conservan en la huella, fuera de los conteos. Se desempata por número ascendente.
 Un cambio de protocolo exige un experimento nuevo.
 
+Las herramientas de operación requieren `export LOTTO_MODE=local` en cada
+terminal del piloto. El modo se selecciona en el proceso antes de leer credenciales.
+Mantener estas terminales separadas del servicio de demostración.
+
+Los accesos JPS están cerrados por defecto, también en modo local. Consultar
+[autorización y límites](publicacion.md#consultas-bajo-demanda) antes de operar.
+No cambiar la versión con lotes pendientes de confirmación. El manifiesto
+incluye el cliente HTTP y las dependencias actualizadas.
+
 ## Antes de habilitar escrituras
 
 1. Conservar una copia identificable del código, dependencias, migración y respaldo. Ensayar

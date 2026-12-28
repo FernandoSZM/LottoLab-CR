@@ -11,6 +11,7 @@ from uuid import UUID
 import psycopg
 
 from src import db_loader
+from src.runtime import exigir_local
 from src.prospective import service
 from src.prospective.engine import EXPERIMENTO, ErrorProspectivo
 
@@ -67,6 +68,10 @@ def main(argv=None):
 
     args = parser.parse_args(argv)
     try:
+        exigir_local()
+    except (PermissionError, ValueError) as error:
+        parser.error(str(error))
+    try:
         if getattr(args, "apply", False) and not os.getenv("LOTTO_DB_SERVICE"):
             raise ErrorProspectivo("Seleccione un servicio libpq de mínimo privilegio con LOTTO_DB_SERVICE.")
         if args.comando == "generar" and args.apply:
@@ -90,6 +95,8 @@ def main(argv=None):
         parser.exit(2, "PostgreSQL está ocupado. Reintenta mientras la constancia y el horario sigan vigentes.\n")
     except (ErrorProspectivo, db_loader.DatabaseConfigError) as error:
         parser.exit(2, f"{error}\n")
+    except PermissionError:
+        parser.exit(2, "Operación no autorizada. Comprueba los permisos de acceso.\n")
     except OSError:
         parser.exit(2, "No se pudieron leer los archivos locales de la constancia o del código.\n")
     except psycopg.Error:
@@ -100,6 +107,7 @@ def main(argv=None):
 
 
 def ejecutar(args):
+    exigir_local()
     roles = {"registrar-calendario": "calendar", "confirmar": "verifier",
              "evaluar": "evaluator", "revisar": "evaluator"}
     conexion = conexion_operativa(roles[args.comando]) if getattr(args, "apply", False) else db_loader.connect_db()

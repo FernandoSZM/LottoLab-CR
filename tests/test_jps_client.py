@@ -24,6 +24,7 @@ def response(status, payload=None, *, body=None, headers=None):
 
 @pytest.fixture
 def session_and_waits(monkeypatch):
+    monkeypatch.setattr(jps_client, "jps_autorizada", lambda: True)
     session = Mock(spec=requests.Session)
     waits = []
     monkeypatch.setattr(jps_client, "sleep", waits.append)
@@ -42,7 +43,7 @@ def test_historical_sends_inclusive_dates_and_sets_timeouts(session_and_waits):
     session.get.assert_called_once_with(
         "https://integration.jps.go.cr/api/App/nuevostiempos/historical",
         params={"fechaInicio": "2025-12-28", "fechaFin": "2025-12-29"},
-        headers={"Accept": "application/json"},
+        headers={"Accept": "application/json", "Cache-Control": "no-cache"},
         timeout=(5, 20),
         allow_redirects=False,
     )
@@ -56,8 +57,11 @@ def test_progressive_waits_and_retry_after(session_and_waits):
         response(200, []),
     ]
 
-    assert jps_client.JPSClient(session).historical(FIRST, LAST) == []
-    assert waits == [1, 4]
+    with pytest.raises(jps_client.JPSError, match="429"):
+        jps_client.JPSClient(session).historical(FIRST, LAST)
+    with pytest.raises(jps_client.JPSError, match="suspendidas"):
+        jps_client.JPSClient(session).historical(FIRST, LAST)
+    assert waits == [1] and session.get.call_count == 2
 
 
 def test_transient_errors_stop_after_the_limit(session_and_waits):

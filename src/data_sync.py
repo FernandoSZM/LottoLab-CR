@@ -1,7 +1,6 @@
 import argparse
 import sys
-from collections import Counter
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -12,16 +11,16 @@ import psycopg
 import requests
 
 from . import db_loader
+from .runtime import exigir_local
 from .data_validator import (
     COSTA_RICA,
     MAIN_FIELDS,
     METADATA_FIELDS,
     Draw,
-    api_draw_id,
     api_draw_slots,
     missing_id_ranges,
-    normalize_api_draw,
 )
+from .jps_download import Download
 from .jps_client import JPSClient, JPSError
 
 
@@ -34,6 +33,7 @@ class SyncError(RuntimeError):
 
 
 def _archive_response(start, end, downloaded_at, body):
+    exigir_local()
     timestamp = downloaded_at.strftime("%Y%m%dT%H%M%S.%fZ")
     filename = f"{timestamp}_{start}_{end}_{sha256(body).hexdigest()}.json"
     try:
@@ -44,56 +44,6 @@ def _archive_response(start, end, downloaded_at, body):
             temporary.replace(AUDIT_DIR / filename)
     except OSError:
         raise SyncError(f"No se pudo guardar la auditoría JPS del {start} al {end}.") from None
-
-
-@dataclass
-class Download:
-    count: int = 0
-    draws: dict[int, Draw] = field(default_factory=dict)
-    seen: set[int] = field(default_factory=set)
-    duplicates: Counter[int] = field(default_factory=Counter)
-    invalid: list[str] = field(default_factory=list)
-    invalid_metadata: list[str] = field(default_factory=list)
-    conflicts: dict[int, str] = field(default_factory=dict)
-    empty_blocks: list[tuple[date, date]] = field(default_factory=list)
-
-    def add(self, raw, start, end):
-        self.count += 1
-        draw_id = api_draw_id(raw)
-        if draw_id is not None:
-            if draw_id in self.seen:
-                self.duplicates[draw_id] += 1
-            self.seen.add(draw_id)
-        label = f"Sorteo {draw_id}" if draw_id is not None else f"Registro {self.count} ({start} a {end})"
-        try:
-            draw, malformed = normalize_api_draw(raw, start, end)
-        except ValueError as error:
-            self.invalid.append(f"{label} · {error}")
-            return
-        if malformed:
-            self.invalid_metadata.append(f"{label} · {', '.join(malformed)}")
-        if draw_id in self.conflicts:
-            return
-
-        previous = self.draws.get(draw_id)
-        if previous is not None:
-            fields = (*MAIN_FIELDS, *METADATA_FIELDS, "description")
-            differences = [
-                name for name in fields
-                if getattr(previous, name) is not None
-                and getattr(draw, name) is not None
-                and getattr(previous, name) != getattr(draw, name)
-            ]
-            if differences:
-                self.conflicts[draw_id] = f"duplicados JPS difieren en {', '.join(differences)}"
-                del self.draws[draw_id]
-                return
-            draw = replace(previous, **{
-                name: getattr(draw, name)
-                for name in (*METADATA_FIELDS, "description")
-                if getattr(previous, name) is None
-            })
-        self.draws[draw_id] = draw
 
 
 @dataclass
@@ -194,6 +144,7 @@ def _check_migration(columns):
 
 
 def sync(client, *, start=None, end=None, block_days=DEFAULT_BLOCK_DAYS, apply=False):
+    exigir_local()
     if block_days < 1:
         raise SyncError("El tamaño de bloque debe ser mayor que cero.")
     if end is None:
@@ -293,6 +244,10 @@ def main(argv=None):
     mode.add_argument("--dry-run", action="store_true", help="Simula los cambios. Es el modo predeterminado.")
     mode.add_argument("--apply", action="store_true", help="Aplica la sincronización en PostgreSQL.")
     args = parser.parse_args(argv)
+    try:
+        exigir_local()
+    except (PermissionError, ValueError) as error:
+        parser.error(str(error))
 
     try:
         with requests.Session() as session:
@@ -300,7 +255,7 @@ def main(argv=None):
                 JPSClient(session, archive=_archive_response), start=args.start_date, end=args.end_date,
                 block_days=args.block_days, apply=args.apply,
             )
-    except (SyncError, JPSError, db_loader.DatabaseConfigError) as error:
+    except (PermissionError, SyncError, JPSError, db_loader.DatabaseConfigError) as error:
         print(f"Error · {error}", file=sys.stderr)
         return 1
     except psycopg.Error as error:

@@ -7,6 +7,7 @@ from pathlib import Path
 import pandas as pd
 from threadpoolctl import threadpool_limits
 
+from src.runtime import exigir_local
 from src.data_validator import api_draw_slots, normalize_api_draw
 from src.prediction.comparison import comparar_periodos, seleccionar_suavizado_markov
 from src.prediction.dataset import dividir_periodos_comparacion
@@ -55,6 +56,7 @@ def cargar_historial_local(csv, auditoria=None):
 
 
 def generar_comparacion(datos=None, *, salida=ARCHIVO_RESULTADOS):
+    exigir_local()
     if salida.exists():
         raise FileExistsError(f"El informe ya existe en {salida}. Elige una ruta libre con --output.")
     if datos is None:

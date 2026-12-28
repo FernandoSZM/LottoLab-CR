@@ -1,38 +1,82 @@
-# LottoLab CR
+# LottoLab CR · v0.1
 
-Aplicación Streamlit para explorar el historial de Nuevos Tiempos de Costa Rica,
-revisar su calidad y consultar estimaciones experimentales.
+Aplicación Streamlit para explorar resultados de Nuevos Tiempos de Costa Rica.
+Las estimaciones son experimentales. Una tasa superior al azar en una muestra
+no demuestra una ventaja predictiva.
 
-## Ejecutar
+## Arranque rápido
 
-1. Instala las dependencias del proyecto:
+Desde la raíz del proyecto, con un entorno virtual activo, elige una modalidad.
+La aplicación lee `LOTTO_MODE` del entorno del proceso antes de acceder a datos.
+Si falta, usa `demo`. Cualquier otro valor distinto de `demo` y `local` bloquea
+la aplicación. El archivo `.env` se reserva para la conexión local.
 
-   ```bash
-   python -m pip install -r requirements.txt
-   ```
+### Demo de solo lectura
 
-2. Configura `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` y `DB_PASSWORD` en un
-   archivo `.env` en la raíz del proyecto. No compartas ni subas ese archivo.
-3. Inicia la aplicación desde la raíz:
+```bash
+python -m pip install -r dashboard/requirements.txt
+LOTTO_MODE=demo LOTTO_PUBLIC_SOURCE=synthetic python -m streamlit run dashboard/app.py
+```
 
-   ```bash
-   streamlit run dashboard/app.py
-   ```
+La muestra incluida contiene 900 resultados sintéticos, sin conexión a la JPS
+ni a PostgreSQL. No se incluyen pronósticos prospectivos de ejemplo. Para usar
+otro corte y para preparar Community Cloud, consulta la [guía de publicación](docs/publicacion.md).
 
-La pantalla Inicio concentra el predictor. Si el historial disponible tiene
-más de siete días, la aplicación identifica la consulta como demostración y
-usa como fecha inicial el día posterior al último registro. Las frecuencias y
-estimaciones no demuestran una ventaja predictiva.
+Para la fuente oficial se usa `LOTTO_PUBLIC_SOURCE=jps`. La consulta bajo demanda
+queda desactivada hasta confirmar permisos para acceso, conservación y presentación
+pública. No se reemplazan los resultados oficiales con la muestra ante un error.
+Consulta [activación y condiciones](docs/publicacion.md#resultados-oficiales).
+
+En **Inicio**, cada clic en **Generar predicción** requiere contrastar el historial
+con la JPS autorizada. Si falla, el ranking actual se bloquea. La muestra sintética,
+los archivos y la fuente manual ofrecen **Generar estimación histórica**. Navegar o cambiar el Top no consulta la JPS. Para importar un historial
+legítimo independiente con control de acceso, consulta [carga manual](docs/publicacion.md#carga-manual).
+
+### Entorno local
+
+```bash
+python -m pip install -r requirements.txt
+export LOTTO_MODE=local
+python -m streamlit run dashboard/app.py
+```
+
+Requiere una base PostgreSQL con `draws`. Selecciona un servicio de lectura con
+`LOTTO_DB_SERVICE` o utiliza la configuración privada existente en `.env`
+(`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`). No subas ese archivo.
+El registro prospectivo es opcional para explorar el historial. El arranque no
+instala objetos, sincroniza sorteos ni habilita operaciones administrativas.
+Los comandos operativos de las siguientes secciones requieren mantener
+`LOTTO_MODE=local` en esa terminal y los permisos correspondientes.
+
+En local, las lecturas de Inicio, Laboratorio, backtesting y piloto comparten
+`public.draws`. Los informes guardados son cortes históricos. Las herramientas de
+análisis solo utilizan archivos como entrada si se pasa `--csv`. El antiguo
+complemento SQLite local ya no se consulta. Revisar [operación y acreditación](docs/publicacion.md#carga-manual)
+antes de preparar la importación administrativa. No se ejecuta SQL de instalación al arrancar.
+
+La fuente pública predeterminada es sintética. Los accesos JPS permanecen deshabilitados
+hasta confirmar los permisos para el histórico, la portada y la página del juego.
+
+## Recorrido
+
+- **Inicio** muestra el último resultado disponible, la fecha de corte y un ranking histórico Top 3, 5 o 10.
+  Solo muestra un próximo sorteo si la programación está verificada.
+- **Historial** permite filtrar y paginar pronósticos reales por estado y estrategia.
+- **Rendimiento** separa la simulación de Markov de las evaluaciones reales por estrategia.
+  La curva acumula aciertos y evaluaciones hasta cada mes. En local se usa la ejecución guardada
+  más reciente que incluya Markov. Con archivos se usa el informe del propio corte. La fuente JPS en vivo no incluye simulación.
+- **Laboratorio** reúne el predictor configurable, las comparaciones, estadística, Markov,
+  aleatoriedad, backtesting, auditoría prospectiva y calidad de datos.
 
 ## Markov y transiciones
 
-En **Inicio**, elige **Markov** en los ajustes avanzados. La estimación
+En **Laboratorio → Predictor experimental**, elige **Markov**. La estimación
 describe el siguiente sorteo después del último resultado cargado. Usa ese
 número como estado inicial y muestra cuántas transiciones válidas parten de él.
 La estimación queda vinculada a ese sorteo consecutivo y carece de fecha u hora
-asignada. El modelo predeterminado sigue siendo regresión logística.
+asignada. Inicio usa Markov. En el predictor configurable local se conserva la regresión logística como opción inicial.
 
-En **Transiciones**, elige un número para ver sus apariciones, predecesores y
+En **Laboratorio → Cadenas de Markov**, elige un número para ver sus apariciones, predecesores y
 sucesores observados. La frecuencia de sucesores tiene como denominador las
 salidas válidas desde ese número. La de predecesores usa las entradas válidas
 hacia él. La matriz permite alternar conteos y probabilidades suavizadas.
@@ -98,7 +142,7 @@ La matriz muestra asociaciones históricas y, dada la dispersión entre
 
 ## Backtesting walk-forward
 
-En **Backtesting**, elige las estrategias y el período de evaluación.
+En **Laboratorio → Backtesting** en modo local, elige las estrategias y el período de evaluación.
 **Ejecutar simulación** recorre el historial y guarda la ejecución localmente.
 Puedes volver a abrirla en **Ejecuciones guardadas**. La página ofrece
 comparación, curvas acumuladas y móviles, y un historial Top 5 de 50 filas
@@ -109,9 +153,9 @@ La CLI funciona con el CSV local y puede ampliarlo con la auditoría de JPS
 ya descargada y verificada por SHA-256.
 
 ```bash
-python -m scripts.ejecutar_backtesting --auditoria-jps data/audit/jps
-python -m scripts.ejecutar_backtesting --auditoria-jps data/audit/jps --perfil historico
-python -m scripts.ejecutar_backtesting --auditoria-jps data/audit/jps \
+python -m scripts.ejecutar_backtesting --csv data/processed/nuevos_tiempos.csv --auditoria-jps data/audit/jps
+python -m scripts.ejecutar_backtesting --csv data/processed/nuevos_tiempos.csv --auditoria-jps data/audit/jps --perfil historico
+python -m scripts.ejecutar_backtesting --csv data/processed/nuevos_tiempos.csv --auditoria-jps data/audit/jps \
   --estrategias logistica arboles --desde 2026-11-01 --hasta 2026-11-30
 ```
 
@@ -214,12 +258,12 @@ estimación procede de las dos pruebas reducidas.
 
 ## Laboratorio de patrones
 
-Abre **Laboratorio → Patrones del historial** para examinar una corrida,
+Abre **Laboratorio → Análisis de aleatoriedad** para examinar una corrida,
 filtrar las pruebas y descargar su informe. La CLI usa el CSV y,
 opcionalmente, los archivos de auditoría ya descargados.
 
 ```bash
-python -m scripts.analizar_azar --auditoria-jps data/audit/jps --permutaciones 4999
+python -m scripts.analizar_azar --csv data/processed/nuevos_tiempos.csv --auditoria-jps data/audit/jps --permutaciones 4999
 ```
 
 `--permutaciones` tiene un valor predeterminado de 1999. Con
@@ -309,9 +353,9 @@ hacia la uniforme, con log loss y Brier como criterios principales.
 
 ## Predicciones prospectivas
 
-**Prospectivo** muestra los pronósticos registrados antes del sorteo y su
+**Historial** muestra los pronósticos registrados antes del sorteo y su
 resultado oficial. Los resultados de **Backtesting** son simulaciones y se
-guardan por su cuenta. La página prospectiva es de solo lectura.
+guardan por su cuenta. La auditoría detallada sigue en **Laboratorio → Auditoría prospectiva**.
 
 El experimento inicial `nuevos-tiempos-rapidas-v1` congela las ocho
 estrategias rápidas. Markov usa previa uniforme con intensidad 300, la

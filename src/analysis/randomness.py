@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 from scipy import signal, stats
 
+from src.runtime import exigir_local
 from src.analysis.randomness_stats import (
     acf_segmentada, ajustar_holm, asociacion, distancia_js, entropia, informacion_mutua,
     p_permutacion, rachas_binarias, tabla,
@@ -434,6 +435,7 @@ def _clasificar(pruebas, bloques, alpha):
 
 def analizar_azar(historial, config=ConfiguracionAzar()):
     """Ejecuta las familias predefinidas y repite contrastes en dos mitades temporales."""
+    exigir_local()
     reloj = perf_counter()
     secuencia = preparar_secuencia(historial)
     observables = secuencia.filas_validas & ~secuencia.ambiguas & ~secuencia.inversiones

@@ -9,6 +9,8 @@ from pathlib import Path
 
 import requests
 
+from src.runtime import exigir_local
+from src.jps_client import acceso, JPSError
 from src.data_validator import COSTA_RICA, normalize_api_draw
 from src.prospective.engine import ErrorProspectivo
 
@@ -64,6 +66,7 @@ class Documento:
             raise ErrorProspectivo("Fecha o antigüedad de caché JPS no verificable o vencida.") from None
 
     def archivar(self, carpeta):
+        exigir_local()
         carpeta.mkdir(parents=True, exist_ok=True)
         marca = self.recuperado.strftime("%Y%m%dT%H%M%S.%fZ")
         nombre = f"{marca}_{self.huella}"
@@ -75,19 +78,24 @@ class Documento:
 
 
 def descargar(url, *, carpeta=ARCHIVO):
+    if carpeta is not None:
+        exigir_local()
     if url not in (PAGINA, PORTADA):
         raise ErrorProspectivo("Fuente de calendario desconocida.")
     try:
         with requests.Session() as sesion:
-            r = sesion.get(url, headers={"Cache-Control": "no-cache", "Accept": "text/html"},
+            r = acceso.get(sesion, url, headers={"Cache-Control": "no-cache", "Accept": "text/html"},
                            timeout=(5, 15), allow_redirects=False)
             if r.status_code != 200:
                 raise ErrorProspectivo(f"JPS respondió HTTP {r.status_code}. Operación bloqueada.")
             doc = Documento(url, r.content, datetime.now(timezone.utc),
                             {k: r.headers[k] for k in CAMPOS_CACHE if k in r.headers})
+    except JPSError as error:
+        raise ErrorProspectivo(str(error)) from None
     except requests.RequestException:
         raise ErrorProspectivo("No se pudo verificar la conexión HTTPS con JPS.") from None
-    doc.archivar(carpeta)
+    if carpeta is not None:
+        doc.archivar(carpeta)
     doc.caducidad()
     if not doc.cabeceras.get("Content-Type", "").lower().startswith("text/html"):
         raise ErrorProspectivo("Formato inesperado de la página JPS.")
